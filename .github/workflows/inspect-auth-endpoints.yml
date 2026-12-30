@@ -13,8 +13,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --retry-all-errors --retry-delay 2 --connect-timeout 25 --max-time 720 \
-            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o /tmp/pipigx.apk
+          if ! curl --fail --location --retry 1 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 90 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o /tmp/pipigx.apk; then
+            echo "Official CDN timed out; trying the 2.99.425 mirror listing."
+            rm -f /tmp/pipigx.apk
+            curl --fail --location --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 300 \
+              -H 'Referer: https://www.32r.com/app/133725.html' \
+              -A 'Mozilla/5.0' \
+              'https://api.32r.com/down/133725' -o /tmp/pipigx.apk
+          fi
           unzip -tq /tmp/pipigx.apk
       - uses: actions/setup-java@v4
         with:
