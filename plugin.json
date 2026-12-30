@@ -1,9 +1,9 @@
 {
   "id": "community.pipigx",
   "name": "皮皮搞笑",
-  "version": "0.9.15",
+  "version": "0.9.16",
   "author": "ecco2005",
-  "description": "皮皮搞笑推荐流和分享链接播放插件：每次打开推荐源自动获取新一轮视频和图片，并交给 Iris 原生播放器。",
+  "description": "皮皮搞笑推荐流和分享链接播放插件：重新打开 Iris 浏览侧栏时刷新推荐内容，并交给 Iris 原生播放器。",
   "protocol": 2,
   "abi": 2,
   "api_version": "0.1.8",
@@ -98,5 +98,8 @@
       "subtitle": "粘贴皮皮搞笑分享链接，播放视频或浏览图集",
       "supports_search": true
     }
+  ],
+  "subscribe_events": [
+    "workspace_changed"
   ]
 }
