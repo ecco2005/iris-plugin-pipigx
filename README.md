@@ -17,6 +17,7 @@
 ## 当前边界与验证状态
 
 - 推荐源使用皮皮搞笑匿名游客注册接口和 /index/recommend 推荐接口；不要求用户提供个人账号或 Cookie。
+- 每次从推荐源根目录重新打开时，都会创建新的随机推荐会话 ID 并清空旧媒体缓存；向下翻页则继续使用当前会话，避免每次重开都重复看到同一批首屏内容。
 - 推荐请求依赖 App 原生加密协议。请求签名已通过 ARM64 原生库固定向量和多长度输入验证；AES/RSA 请求封装、游客初始化与响应解密已在真实 Wasm 网络探针中完成，用户已确认 Windows Iris 0.0.67 安装后正常显示推荐内容。
 - Iris 分页游标使用逐页唯一值，避免宿主拒绝重复游标；媒体 URL 在交给 Iris 前先做规范化，页面正文、作者名和 API 错误文本按宿主字段限制清洗与截断。网络任务提交/读取失败会显示在数据源页面，不再直接让整个插件停用。
 - 为避免插件与宿主使用不同版本的协议类型，插件现在直接依赖 Iris 仓库内的 `iris-plugin-sdk`。新增完整的推荐源事件回归测试：模拟游客注册、推荐请求、视频/图片列表生成，并用宿主同一套严格 JSON 解码器验证最终 ABI 回复。
@@ -40,7 +41,7 @@
 
 Iris 的本地插件安装器接收 `.irisplugin` 包，而不是单独的 `plugin.json` 或 `plugin.wasm` 文件。
 
-从 GitHub Release 下载 `community.pipigx.irisplugin`，或下载版本化的 `community.pipigx-v0.9.9.irisplugin`，然后在 Iris 的「设置 → 插件 → 发现 → 手动安装 → 本地包」中选择该文件。两个包都会附带 `SHA256SUMS` 校验。
+从 GitHub Release 下载 `community.pipigx.irisplugin`，或下载版本化的 `community.pipigx-v0.9.10.irisplugin`，然后在 Iris 的「设置 → 插件 → 发现 → 手动安装 → 本地包」中选择该文件。两个包都会附带 `SHA256SUMS` 校验。
 
 ## 构建与发布
 
