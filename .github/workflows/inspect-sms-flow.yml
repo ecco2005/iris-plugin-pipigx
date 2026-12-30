@@ -14,26 +14,33 @@ jobs:
           set -euo pipefail
           curl -fL --retry 3 --retry-delay 2 'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o "$RUNNER_TEMP/pipi.apk"
           test "$(stat -c %s "$RUNNER_TEMP/pipi.apk")" -gt 100000000
-      - name: Install JADX
+      - name: Install JADX from the official nightly artifact mirror
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL https://api.github.com/repos/skylot/jadx/releases/latest -o "$RUNNER_TEMP/jadx.json"
-          URL="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(next(a["browser_download_url"] for a in d["assets"] if a["name"].endswith(".zip") and "with-jre" not in a["name"]))' "$RUNNER_TEMP/jadx.json")"
-          curl -fL "$URL" -o "$RUNNER_TEMP/jadx.zip"
-          mkdir -p "$RUNNER_TEMP/jadx"
-          unzip -q "$RUNNER_TEMP/jadx.zip" -d "$RUNNER_TEMP/jadx"
-          chmod +x "$RUNNER_TEMP/jadx/bin/jadx"
+          PAGE="$(curl -fsSL https://nightly.link/skylot/jadx/workflows/build-artifacts/master)"
+          PATH_PART="$(printf '%s' "$PAGE" | python3 -c 'import re,sys; s=sys.stdin.read(); m=re.search(r"(href=\"[^\"]*/jadx-r[^\"]+\.zip\.zip\")",s); print(m.group(1).split(chr(34))[1] if m else "")')"
+          test -n "$PATH_PART"
+          curl -fL "https://nightly.link$PATH_PART" -o "$RUNNER_TEMP/jadx-artifact.zip"
+          mkdir -p "$RUNNER_TEMP/jadx-artifact" "$RUNNER_TEMP/jadx"
+          unzip -q "$RUNNER_TEMP/jadx-artifact.zip" -d "$RUNNER_TEMP/jadx-artifact"
+          NESTED="$(find "$RUNNER_TEMP/jadx-artifact" -type f -name 'jadx-r*.zip' | head -n 1)"
+          test -n "$NESTED"
+          unzip -q "$NESTED" -d "$RUNNER_TEMP/jadx"
+          JADX="$(find "$RUNNER_TEMP/jadx" -type f -path '*/bin/jadx' | head -n 1)"
+          test -n "$JADX"
+          chmod +x "$JADX"
+          echo "JADX=$JADX" >> "$GITHUB_ENV"
       - name: Decompile and report only captcha/login flow references
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/jadx/bin/jadx" --threads-count 2 --no-res --deobf -d "$RUNNER_TEMP/decompiled" "$RUNNER_TEMP/pipi.apk" >/dev/null 2>&1
+          "$JADX" --threads-count 2 --no-res --deobf -d "$RUNNER_TEMP/decompiled" "$RUNNER_TEMP/pipi.apk" >/dev/null 2>&1
           python3 - <<'PY'
           import os, pathlib, re
           root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "decompiled" / "sources"
           print("SOURCE ROOT:", root, "EXISTS:", root.exists())
-          terms = ("captcha_verify", "verifycode/login", "verifycode_login", "Shumei", "h_sm", "SmAntiFraud", "smsCode", "sms_code")
+          terms = ("captcha_verify", "verifycode/login", "verifycode_login", "Shumei", "h_sm", "SmAntiFraud", "smsCode", "sms_code", "send_sms")
           files = []
           for p in root.rglob("*.java"):
               try: s = p.read_text(errors="ignore")
@@ -52,7 +59,6 @@ jobs:
                   print(f"--- lines {a+1}-{b} ---")
                   for j in range(a,b):
                       line = lines[j]
-                      # Never print embedded credentials, tokens, or long opaque key values.
                       if re.search(r'(?i)(api.?key|app.?key|secret|private.?key|public.?key|token|authorization)', line):
                           line = re.sub(r'"[^"]{8,}"', '"[REDACTED]"', line)
                       print(f"{j+1}: {line[:500]}")
