@@ -23,7 +23,6 @@ jobs:
             'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
             --output /tmp/pipigx.apk
           unzip -tq /tmp/pipigx.apk
-          ls -lh /tmp/pipigx.apk
 
       - uses: actions/setup-java@v4
         with:
@@ -40,66 +39,66 @@ jobs:
           mkdir -p /tmp/jadx
           unzip -q /tmp/jadx.zip -d /tmp/jadx
 
-      - name: Extract targeted authentication methods and API declarations
+      - name: Inspect exact login call chain and token model
         shell: bash
         run: |
           set -euo pipefail
           jadx_exit=0
           /tmp/jadx/bin/jadx --threads-count 8 --no-res --show-bad-code \
             --output-dir /tmp/pipigx-src /tmp/pipigx.apk >/tmp/jadx.log 2>&1 || jadx_exit=$?
-          echo "JADX exit code: $jadx_exit (continuing with partial sources)"
-          tail -8 /tmp/jadx.log || true
+          echo "JADX exit code: $jadx_exit"
+          root=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
           python3 - <<'PY'
           from pathlib import Path
           import re
-          root = Path("/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite")
-          if not root.exists():
-              print("Expected package directory not found.")
-              raise SystemExit(0)
-
-          redact = re.compile(r"""(?i)(token|password|passwd|secret|authorization)(\s*[:=]\s*)(["'][^"']{3,}["'])""")
-
-          def dump(path, ranges):
-              print(f"\n===== {path.relative_to(root)} =====")
-              lines = path.read_text(errors="replace").splitlines()
-              shown = set()
-              for start, end in ranges:
-                  for i in range(max(0, start - 1), min(len(lines), end)):
-                      if i not in shown:
-                          line = redact.sub(r'\1\2"<redacted>"', lines[i])
-                          print(f"{i+1}: {line[:260]}")
-                          shown.add(i)
-
-          login = root / "ui/login/ActivityLoginNew.java"
-          if login.exists():
-              dump(login, [(700, 850), (900, 990), (1150, 1250)])
-
-          matches = re.compile(r'(?i)(/account/|smsverify|login_verify|phone_login|verify.?code|third.?auth|oauth|send.?sms)')
-          candidates = []
+          root=Path("/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite")
+          def dump(p, ranges=None, max_lines=300):
+              if not p.exists():
+                  print(f"\\n===== MISSING {p} =====")
+                  return
+              lines=p.read_text(errors="replace").splitlines()
+              print(f"\\n===== {p.relative_to(root)} ({len(lines)} lines) =====")
+              if ranges is None:
+                  ranges=[(1,min(len(lines),max_lines))]
+              seen=set()
+              for a,b in ranges:
+                  for i in range(max(0,a-1),min(len(lines),b)):
+                      if i not in seen:
+                          line=lines[i]
+                          line=re.sub(r'(?i)(token|password|passwd|secret|authorization)(\\s*[:=]\\s*)(["'][^"']{3,}["'])',r'\\1\\2"<redacted>"',line)
+                          print(f"{i+1}: {line[:300]}")
+                          seen.add(i)
+          # Login screen's request and submit methods.
+          p=root/"ui/login/ActivityLoginNew.java"
+          dump(p,[(150,380),(735,825),(1020,1168),(1260,1460)])
+          # Service wrapper backing h7.a (obfuscated class may be in root/h7).
+          for p in [Path("/tmp/pipigx-src/sources/h7/a.java"),root/"h7/a.java"]:
+              if p.exists(): dump(p,None,500)
+          # Account service declaration and all methods.
+          dump(root/"api/account/AccountService.java",[(25,260)])
+          # Account response/token model and verification response model if present.
           for p in root.rglob("*.java"):
-              try:
-                  source = p.read_text(errors="replace")
-              except Exception:
+              if p.name in ("UserAccountBasicJson.java","VerifyJson.java","AccountJson.java"):
+                  dump(p,None,260)
+          # Show locations where login-specific methods are called in service wrappers.
+          patterns=re.compile(r'(?i)(getLoginVerifyCode|/verifycode/login|/account/auth|loginVerify|login_by_phone|verifyCodeOrPwd|accountApi\\.|auth\\()')
+          count=0
+          for p in root.rglob("*.java"):
+              try: lines=p.read_text(errors="replace").splitlines()
+              except Exception: continue
+              hits=[i for i,x in enumerate(lines) if patterns.search(x)]
+              if not hits: continue
+              if not re.search(r'(?i)(login|account|auth|verify|service)',str(p)):
                   continue
-              if matches.search(source):
-                  candidates.append((p, source))
-          print(f"\nAuth-related Java files: {len(candidates)}")
-          for p, source in candidates:
-              rel = str(p.relative_to(root))
-              if not re.search(r'(?i)(login|account|auth|verify|sms|net/api)', rel) and not re.search(r'/account/(smsverify|login)', source):
-                  continue
-              lines = source.splitlines()
-              hit_ix = [i for i, line in enumerate(lines) if matches.search(line)]
-              if not hit_ix:
-                  continue
-              print(f"\n===== {rel} =====")
-              emitted = set()
-              for i in hit_ix[:20]:
-                  for j in range(max(0, i - 5), min(len(lines), i + 7)):
+              print(f"\\n===== MATCHES {p.relative_to(root)} =====")
+              emitted=set()
+              for i in hits[:15]:
+                  for j in range(max(0,i-8),min(len(lines),i+11)):
                       if j not in emitted:
-                          line = redact.sub(r'\1\2"<redacted>"', lines[j])
-                          print(f"{j+1}: {line[:260]}")
+                          line=lines[j]
+                          line=re.sub(r'(?i)(token|password|passwd|secret|authorization)(\\s*[:=]\\s*)(["'][^"']{3,}["'])',r'\\1\\2"<redacted>"',line)
+                          print(f"{j+1}: {line[:300]}")
                           emitted.add(j)
-              if len(emitted) > 100:
-                  print("[context truncated]")
+              count+=1
+              if count>=35: break
           PY
