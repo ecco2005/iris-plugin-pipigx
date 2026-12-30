@@ -1325,13 +1325,6 @@ mod tests {
                     && page.entries[2].kind == SourceEntryKind::Photo)));
 
         let window_id = Id(window);
-        let previous_session = plugin
-            .windows
-            .get(&window_id)
-            .unwrap()
-            .feed_session_id
-            .clone();
-        assert!(previous_session.is_some());
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
@@ -1369,7 +1362,10 @@ mod tests {
         assert!(matches!(task, Task::HttpStart { url, .. } if url.contains("/index/recommend")));
         let state = plugin.windows.get(&window_id).unwrap();
         assert!(state.feed_session_id.is_some());
-        assert_ne!(state.feed_session_id, previous_session);
+        assert_eq!(
+            feed::recommend_page_request(state.feed_cursor.as_deref()).unwrap(),
+            ("up", "down:1".to_owned())
+        );
     }
 
     #[test]
