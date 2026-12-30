@@ -29,6 +29,7 @@ jobs:
       - name: Apply rustfmt to source before tests
         run: cargo fmt --all
       - name: Commit formatting changes
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail

@@ -196,27 +196,23 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 4);
+  assert.equal(page.entries.length, 3);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
-  assert.deepEqual(page.entries[0].actions, [{
-    id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh',
-  }]);
-  assert.equal(page.entries[1].kind, 'folder');
-  assert.equal(page.entries[1].id, '__pipigx_account__');
-  assert.match(page.entries[1].name, /登录皮皮搞笑账号/);
-  assert.deepEqual(page.entries[1].actions, [{
-    id: 'manage_pipigx_account', label: '账号登录 / 切换', icon: 'user',
-  }]);
-  assert.equal(page.entries[2].kind, 'video');
-  assert.equal(page.entries[3].kind, 'photo');
+  assert.deepEqual(page.entries[0].actions, [
+    { id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh' },
+    { id: 'manage_pipigx_account', label: '登录 / 切换皮皮账号', icon: 'info' },
+  ]);
+  assert.match(page.entries[0].subtitle, /悬停本行可登录皮皮账号/);
+  assert.equal(page.entries[1].kind, 'video');
+  assert.equal(page.entries[2].kind, 'photo');
   assert.equal(page.next_page, 'down:1');
 
-  // The account row opens Iris' native modal with a secret password field.
+  // The account action is a second button on the always-present refresh row.
   const accountOpen = callEvent(windowEvent({
     event: 'source_entry_action', source_id: 'recommend', folder_id: null,
-    entry_id: '__pipigx_account__', action_id: 'manage_pipigx_account',
+    entry_id: '__refresh_recommendations__', action_id: 'manage_pipigx_account',
   }), 'OpenPipiAccountModal');
   assert.equal(accountOpen.length, 1);
   assert.equal(accountOpen[0].command, 'open_modal');
