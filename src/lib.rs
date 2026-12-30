@@ -108,9 +108,7 @@ impl Plugin {
                         source_id,
                         action_id,
                         ..
-                    } if source_id == feed::SOURCE_ID
-                        && action_id == feed::REFRESH_ACTION_ID =>
-                    {
+                    } if source_id == feed::SOURCE_ID && action_id == feed::REFRESH_ACTION_ID => {
                         Ok(vec![HostCommand::RefreshSource {
                             source_id: feed::SOURCE_ID.to_owned(),
                         }])
