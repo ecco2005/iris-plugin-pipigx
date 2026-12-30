@@ -55,12 +55,26 @@ pub fn normalize_share_url(raw: &str) -> Result<String, String> {
     // Markdown wrappers, or escaped ampersands around an otherwise valid URL.
     let cleaned: String = raw
         .chars()
-        .filter(|ch| !matches!(
-            *ch,
-            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{200E}' | '\u{200F}'
-                | '\u{202A}' | '\u{202B}' | '\u{202C}' | '\u{202D}' | '\u{202E}'
-                | '\u{2066}' | '\u{2067}' | '\u{2068}' | '\u{2069}' | '\u{FEFF}'
-        ))
+        .filter(|ch| {
+            !matches!(
+                *ch,
+                '\u{200B}'
+                    | '\u{200C}'
+                    | '\u{200D}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{202A}'
+                    | '\u{202B}'
+                    | '\u{202C}'
+                    | '\u{202D}'
+                    | '\u{202E}'
+                    | '\u{2066}'
+                    | '\u{2067}'
+                    | '\u{2068}'
+                    | '\u{2069}'
+                    | '\u{FEFF}'
+            )
+        })
         .collect();
     let cleaned = cleaned.trim();
     let start = cleaned
@@ -71,8 +85,7 @@ pub fn normalize_share_url(raw: &str) -> Result<String, String> {
     let end = candidate
         .char_indices()
         .find(|(_, ch)| {
-            ch.is_whitespace()
-                || matches!(*ch, '"' | '\'' | '<' | '>' | '`' | '[' | ']')
+            ch.is_whitespace() || matches!(*ch, '"' | '\'' | '<' | '>' | '`' | '[' | ']')
         })
         .map(|(index, _)| index)
         .unwrap_or(candidate.len());
@@ -103,7 +116,9 @@ pub fn extract_post_identity(shared_url: &str) -> Result<(String, Option<String>
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("分享链接协议无效".to_owned());
     }
-    let host = parsed.host_str().ok_or_else(|| "分享链接缺少域名".to_owned())?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "分享链接缺少域名".to_owned())?;
     if !(host == "ippzone.com"
         || host.ends_with(".ippzone.com")
         || host == "pipigx.com"
@@ -112,8 +127,13 @@ pub fn extract_post_identity(shared_url: &str) -> Result<(String, Option<String>
         return Err("这不是皮皮搞笑分享链接".to_owned());
     }
 
-    let path_parts: Vec<_> = parsed.path_segments().map(|parts| parts.collect()).unwrap_or_default();
-    let post_pos = path_parts.iter().position(|part| *part == "post")
+    let path_parts: Vec<_> = parsed
+        .path_segments()
+        .map(|parts| parts.collect())
+        .unwrap_or_default();
+    let post_pos = path_parts
+        .iter()
+        .position(|part| *part == "post")
         .ok_or_else(|| "这不是皮皮搞笑分享链接".to_owned())?;
     if post_pos == 0
         || !matches!(path_parts[post_pos - 1], "pp" | "spacey")
@@ -121,13 +141,14 @@ pub fn extract_post_identity(shared_url: &str) -> Result<(String, Option<String>
     {
         return Err("这不是皮皮搞笑分享链接".to_owned());
     }
-    let path_pid = path_parts.get(post_pos + 1)
+    let path_pid = path_parts
+        .get(post_pos + 1)
         .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
         .map(|value| (*value).to_owned())
         .ok_or_else(|| "分享链接中找不到有效的帖子 ID".to_owned())?;
-    let query_pid = parsed.query_pairs().find_map(|(key, value)| {
-        (key == "pid").then(|| value.into_owned())
-    });
+    let query_pid = parsed
+        .query_pairs()
+        .find_map(|(key, value)| (key == "pid").then(|| value.into_owned()));
     if let Some(query_pid) = query_pid {
         if query_pid.is_empty()
             || !query_pid.bytes().all(|byte| byte.is_ascii_digit())
@@ -184,10 +205,17 @@ pub fn parse_post_response(raw: &Value, requested_pid: &str) -> Result<ParsedPos
     let title = if text.is_empty() {
         format!("皮皮搞笑 · {requested_pid}")
     } else {
-        sanitize_source_text(&text, 1000, true).chars().take(100).collect()
+        sanitize_source_text(&text, 1000, true)
+            .chars()
+            .take(100)
+            .collect()
     };
 
-    let imgs = post.get("imgs").and_then(Value::as_array).cloned().unwrap_or_default();
+    let imgs = post
+        .get("imgs")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let videos = post.get("videos");
     let mut media = Vec::new();
 
@@ -201,7 +229,9 @@ pub fn parse_post_response(raw: &Value, requested_pid: &str) -> Result<ParsedPos
                 || v.as_i64() == Some(1)
                 || v.as_str() == Some("1")
                 || v.is_object()
-        }) || img.get("type").and_then(Value::as_str)
+        }) || img
+            .get("type")
+            .and_then(Value::as_str)
             .is_some_and(|value| value.eq_ignore_ascii_case("video"));
 
         if is_video {
@@ -213,8 +243,12 @@ pub fn parse_post_response(raw: &Value, requested_pid: &str) -> Result<ParsedPos
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "帖子中没有可用的视频地址".to_owned())?;
             let url = normalize_share_media_url(url)?;
-            let thumb_id = video.get("thumb").map(value_as_id)
-                .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            let thumb_id = video
+                .get("thumb")
+                .map(value_as_id)
+                .filter(|value| {
+                    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+                })
                 .unwrap_or_else(|| id.clone());
             media.push(MediaItem {
                 kind: MediaKind::Video,
@@ -246,27 +280,37 @@ pub fn parse_post_response(raw: &Value, requested_pid: &str) -> Result<ParsedPos
 fn video_for_id<'a>(videos: Option<&'a Value>, id: &str) -> Option<&'a Value> {
     let videos = videos?;
     videos.get(id).or_else(|| {
-        videos.as_array()?.iter().find(|video| {
-            video.get("id").map(value_as_id).as_deref() == Some(id)
-        })
+        videos
+            .as_array()?
+            .iter()
+            .find(|video| video.get("id").map(value_as_id).as_deref() == Some(id))
     })
 }
 
 fn api_error(raw: &Value) -> Option<String> {
-    ["message", "msg"].iter()
-        .find_map(|key| raw.get(*key).and_then(Value::as_str)
-            .map(|value| sanitize_source_text(value, 1024, false))
-            .filter(|value| !value.is_empty()))
+    ["message", "msg"]
+        .iter()
+        .find_map(|key| {
+            raw.get(*key)
+                .and_then(Value::as_str)
+                .map(|value| sanitize_source_text(value, 1024, false))
+                .filter(|value| !value.is_empty())
+        })
         .or_else(|| {
-            ["/data/message", "/data/msg"].iter()
-                .find_map(|path| raw.pointer(path).and_then(Value::as_str)
+            ["/data/message", "/data/msg"].iter().find_map(|path| {
+                raw.pointer(path)
+                    .and_then(Value::as_str)
                     .map(|value| sanitize_source_text(value, 1024, false))
-                    .filter(|value| !value.is_empty()))
+                    .filter(|value| !value.is_empty())
+            })
         })
 }
 
 fn value_as_id(value: &Value) -> String {
-    value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())
+    value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string())
 }
 
 fn image_url(img: &Value, id: &str) -> Option<String> {
@@ -285,7 +329,11 @@ fn image_url(img: &Value, id: &str) -> Option<String> {
         }
     }
     for key in ["url", "urlsrc", "url_origin", "urlwm"] {
-        if let Some(url) = img.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(url) = img
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
             return Some(url.to_owned());
         }
     }
@@ -295,7 +343,6 @@ fn image_url(img: &Value, id: &str) -> Option<String> {
 fn cover_url(id: &str) -> Option<String> {
     Some(format!("https://file.ippzone.com/img/frame/id/{id}"))
 }
-
 
 /// Match Iris' remote URL path policy before a URL is embedded in a SourcePage.
 /// Reject dot segments and percent-encoded traversal, separators or controls.
@@ -346,7 +393,6 @@ fn normalize_share_media_url(raw: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
-
 /// Parse the recommendation endpoint's data.list into playable posts.
 /// Feed items may contain text-only cards, images, videos, or mixed albums.
 pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
@@ -394,7 +440,9 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
                         || v.as_i64() == Some(1)
                         || v.as_str() == Some("1")
                         || v.is_object()
-                }) || img.get("type").and_then(Value::as_str)
+                }) || img
+                    .get("type")
+                    .and_then(Value::as_str)
                     .is_some_and(|v| v.eq_ignore_ascii_case("video"));
 
                 if is_video {
@@ -406,7 +454,9 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
                         .find_map(|key| video.get(*key).and_then(Value::as_str))
                         .filter(|s| !s.is_empty())
                         .or_else(|| {
-                            video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str)
+                            video
+                                .pointer("/qualities/0/urls/0/url")
+                                .and_then(Value::as_str)
                         });
                     let Some(url) = url.and_then(|raw| normalize_feed_media_url(raw).ok()) else {
                         continue;
@@ -487,9 +537,6 @@ mod tests {
     use super::{MediaKind, extract_post_identity, parse_share_response};
     use iris_plugin_sdk::serde_json::json;
 
-
-
-
     #[test]
     fn remote_media_urls_reject_iris_forbidden_path_encodings() {
         for path in [
@@ -508,16 +555,22 @@ mod tests {
     #[test]
     fn source_text_sanitization_matches_iris_validation_and_utf8_budget() {
         let raw = "标题\u{202e}\u{0001}\n内容\r\t后续";
-        assert_eq!(super::sanitize_source_text(raw, 64, false), "标题\n内容\t后续");
+        assert_eq!(
+            super::sanitize_source_text(raw, 64, false),
+            "标题\n内容\t后续"
+        );
         assert_eq!(super::sanitize_source_text(raw, 64, true), "标题内容后续");
-        assert_eq!(super::sanitize_source_text("中".repeat(20).as_str(), 10, true), "中中中");
+        assert_eq!(
+            super::sanitize_source_text("中".repeat(20).as_str(), 10, true),
+            "中中中"
+        );
     }
 
     #[test]
     fn media_urls_are_canonicalized_before_returning_them_to_iris() {
-        let normalized = super::normalize_feed_media_url(
-            "http://video03.szsttkj.com/video/a b.mp4#frame"
-        ).unwrap();
+        let normalized =
+            super::normalize_feed_media_url("http://video03.szsttkj.com/video/a b.mp4#frame")
+                .unwrap();
         assert_eq!(normalized, "http://video03.szsttkj.com/video/a%20b.mp4");
         assert!(super::normalize_feed_media_url("https://attacker.example/a.mp4").is_err());
     }
@@ -561,7 +614,10 @@ mod tests {
         assert_eq!(posts.len(), 2);
         assert_eq!(posts[0].media[0].kind, MediaKind::Image);
         assert_eq!(posts[1].media[0].kind, MediaKind::Video);
-        assert_eq!(posts[1].media[0].url, "http://video03.szsttkj.com/video/test");
+        assert_eq!(
+            posts[1].media[0].url,
+            "http://video03.szsttkj.com/video/test"
+        );
         assert_eq!(posts[1].author.as_deref(), Some("皮友B"));
     }
 
@@ -600,7 +656,8 @@ mod tests {
             ("123".to_owned(), None)
         );
         assert_eq!(
-            extract_post_identity("https://h5.ippzone.com/spacey/post/456?pid=456&mid=789").unwrap(),
+            extract_post_identity("https://h5.ippzone.com/spacey/post/456?pid=456&mid=789")
+                .unwrap(),
             ("456".to_owned(), Some("789".to_owned()))
         );
         assert!(extract_post_identity("https://h5.ippzone.com/user/post/456?pid=456").is_err());
@@ -627,7 +684,10 @@ mod tests {
         let parsed = parse_share_response(&data, "123").unwrap();
         assert_eq!(parsed.media[0].kind, MediaKind::Video);
         assert!(parsed.media[0].url.ends_with("test.mp4"));
-        assert_eq!(parsed.media[0].cover.as_deref(), Some("https://file.ippzone.com/img/frame/id/7001"));
+        assert_eq!(
+            parsed.media[0].cover.as_deref(),
+            Some("https://file.ippzone.com/img/frame/id/7001")
+        );
         assert_eq!(parsed.author.as_deref(), Some("皮友"));
     }
 
@@ -646,7 +706,10 @@ mod tests {
         let parsed = parse_share_response(&data, "123").unwrap();
         assert_eq!(parsed.media.len(), 2);
         assert_eq!(parsed.media[0].kind, MediaKind::Video);
-        assert_eq!(parsed.media[1].url, "https://file.ippzone.com/images/9002.jpg");
+        assert_eq!(
+            parsed.media[1].url,
+            "https://file.ippzone.com/images/9002.jpg"
+        );
     }
 
     #[test]
@@ -670,15 +733,24 @@ mod tests {
         let parsed = parse_share_response(&data, "321").unwrap();
         assert_eq!(parsed.media.len(), 2);
         assert_eq!(parsed.media[0].kind, MediaKind::Image);
-        assert_eq!(parsed.media[0].url, "https://file.ippzone.com/original/8001.jpg");
+        assert_eq!(
+            parsed.media[0].url,
+            "https://file.ippzone.com/original/8001.jpg"
+        );
         assert_eq!(parsed.media[1].kind, MediaKind::Image);
-        assert_eq!(parsed.media[1].url, "https://file.ippzone.com/img/view/id/8002");
+        assert_eq!(
+            parsed.media[1].url,
+            "https://file.ippzone.com/img/view/id/8002"
+        );
     }
 
     #[test]
     fn surfaces_api_error_message() {
         let data = json!({ "code": 1, "msg": "帖子不存在" });
-        assert_eq!(parse_share_response(&data, "123").unwrap_err(), "帖子不存在");
+        assert_eq!(
+            parse_share_response(&data, "123").unwrap_err(),
+            "帖子不存在"
+        );
     }
 
     #[test]

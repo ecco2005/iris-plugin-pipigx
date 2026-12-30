@@ -24,7 +24,8 @@ const SOURCE_ID: &str = "share";
 const SHARE_API_URL: &str = "https://h5.pipigx.com/ppapi/share/fetch_content";
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const READ_CHUNK_BYTES: u32 = 256 * 1024;
-const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36";
+const USER_AGENT: &str =
+    "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36";
 
 #[derive(Default)]
 pub struct Plugin {
@@ -85,7 +86,11 @@ impl Plugin {
                 self.windows.clear();
                 Ok(Vec::new())
             }
-            HostEvent::Window { window, generation, body } => {
+            HostEvent::Window {
+                window,
+                generation,
+                body,
+            } => {
                 let state = self.windows.entry(window).or_default();
                 if state.generation != generation {
                     state.pending.clear();
@@ -96,7 +101,12 @@ impl Plugin {
                         Self::begin_resolve(host, state, request_id, url)
                     }
                     HostEvent::SourceBrowse {
-                        request_id, source_id, folder_id, query, page, ..
+                        request_id,
+                        source_id,
+                        folder_id,
+                        query,
+                        page,
+                        ..
                     } => {
                         if source_id == feed::SOURCE_ID {
                             if folder_id.is_some() {
@@ -108,9 +118,13 @@ impl Plugin {
                                 )]);
                             }
                             match feed::recommend_page_request(page.as_deref()) {
-                                Ok((direction, next_cursor)) => {
-                                    Self::begin_feed_browse(host, state, request_id, direction, next_cursor)
-                                }
+                                Ok((direction, next_cursor)) => Self::begin_feed_browse(
+                                    host,
+                                    state,
+                                    request_id,
+                                    direction,
+                                    next_cursor,
+                                ),
                                 Err(message) => Ok(vec![source_error(
                                     request_id,
                                     message,
@@ -144,7 +158,11 @@ impl Plugin {
                             }])
                         }
                     }
-                    HostEvent::SourceResolve { request_id, entry_id, .. } => {
+                    HostEvent::SourceResolve {
+                        request_id,
+                        entry_id,
+                        ..
+                    } => {
                         if let Some(media) = state.feed_media.get(&entry_id).cloned() {
                             let kind = match media.kind {
                                 parser::MediaKind::Video => SourceEntryKind::Video,
@@ -163,15 +181,17 @@ impl Plugin {
                                 headers: vec![("Referer".into(), media.referer.clone())],
                                 origin_grant: None,
                             });
-                            Ok(vec![StreamBuilder::direct_http(resource)
-                                .title(media.title)
-                                .kind(kind)
-                                .details(MediaDetails {
-                                    creator: media.author,
-                                    cover,
-                                    ..MediaDetails::default()
-                                })
-                                .into_command(request_id)])
+                            Ok(vec![
+                                StreamBuilder::direct_http(resource)
+                                    .title(media.title)
+                                    .kind(kind)
+                                    .details(MediaDetails {
+                                        creator: media.author,
+                                        cover,
+                                        ..MediaDetails::default()
+                                    })
+                                    .into_command(request_id),
+                            ])
                         } else {
                             let Some(rest) = entry_id.strip_prefix("asset:") else {
                                 return Ok(vec![source_error(
@@ -208,9 +228,11 @@ impl Plugin {
                             }
                         }
                     }
-                    HostEvent::Completed { operation_id, result, .. } => {
-                        Self::complete(host, state, operation_id, result)
-                    }
+                    HostEvent::Completed {
+                        operation_id,
+                        result,
+                        ..
+                    } => Self::complete(host, state, operation_id, result),
                     _ => Ok(Vec::new()),
                 }
             }
@@ -265,7 +287,11 @@ impl Plugin {
             "https://h5.pipigx.com".to_owned(),
             referer.clone(),
             body,
-            PendingKind::Resolve { post_id, referer, media_id },
+            PendingKind::Resolve {
+                post_id,
+                referer,
+                media_id,
+            },
         )
     }
 
@@ -308,7 +334,11 @@ impl Plugin {
             "https://h5.pipigx.com".to_owned(),
             referer.clone(),
             body,
-            PendingKind::BrowseShare { referer, post_id, mid },
+            PendingKind::BrowseShare {
+                referer,
+                post_id,
+                mid,
+            },
         )
     }
 
@@ -414,7 +444,10 @@ impl Plugin {
                 None,
             )]);
         };
-        let session_id = state.feed_session_id.as_deref().ok_or(ErrorCode::BadState)?;
+        let session_id = state
+            .feed_session_id
+            .as_deref()
+            .ok_or(ErrorCode::BadState)?;
         let timestamp = match feed::timestamp_ms(host) {
             Ok(timestamp) => timestamp,
             Err(error) => {
@@ -426,12 +459,7 @@ impl Plugin {
                 )]);
             }
         };
-        let body = feed::recommend_request_body(
-            &guest,
-            session_id,
-            direction,
-            timestamp,
-        );
+        let body = feed::recommend_request_body(&guest, session_id, direction, timestamp);
         Self::begin_encrypted_http(
             host,
             state,
@@ -521,13 +549,16 @@ impl Plugin {
                 )]);
             }
         };
-        state.pending.insert(operation_id, PendingRequest {
-            request_id,
-            kind,
-            stream: None,
-            body: Vec::new(),
-            response_headers: Vec::new(),
-        });
+        state.pending.insert(
+            operation_id,
+            PendingRequest {
+                request_id,
+                kind,
+                stream: None,
+                body: Vec::new(),
+                response_headers: Vec::new(),
+            },
+        );
         Ok(Vec::new())
     }
 
@@ -580,13 +611,16 @@ impl Plugin {
                 )]);
             }
         };
-        state.pending.insert(operation_id, PendingRequest {
-            request_id,
-            kind,
-            stream: None,
-            body: Vec::new(),
-            response_headers: Vec::new(),
-        });
+        state.pending.insert(
+            operation_id,
+            PendingRequest {
+                request_id,
+                kind,
+                stream: None,
+                body: Vec::new(),
+                response_headers: Vec::new(),
+            },
+        );
         Ok(Vec::new())
     }
 
@@ -602,7 +636,12 @@ impl Plugin {
 
         if pending.stream.is_none() {
             match completed::<HttpResult>(result) {
-                Ok(HttpResult::Response { stream_handle, status, headers, .. }) => {
+                Ok(HttpResult::Response {
+                    stream_handle,
+                    status,
+                    headers,
+                    ..
+                }) => {
                     pending.response_headers = headers;
                     if !(200..300).contains(&status) {
                         host.close(stream_handle);
@@ -685,7 +724,10 @@ impl Plugin {
                         return Self::finish_response(host, state, pending);
                     }
                     let stream = pending.stream.ok_or(ErrorCode::StaleHandle)?;
-                    match host.submit(&Task::HttpRead { handle: stream, len: READ_CHUNK_BYTES }) {
+                    match host.submit(&Task::HttpRead {
+                        handle: stream,
+                        len: READ_CHUNK_BYTES,
+                    }) {
                         Ok(next_op) => {
                             state.pending.insert(next_op, pending);
                             Ok(Vec::new())
@@ -728,9 +770,10 @@ impl Plugin {
         let response_bytes = if encrypted {
             let content_type =
                 response_header(&pending.response_headers, "content-type").unwrap_or("");
-            let gzip = content_type.to_ascii_lowercase().contains("application/xcp");
-            let response_protocol =
-                response_header(&pending.response_headers, "x-xc-proto-res");
+            let gzip = content_type
+                .to_ascii_lowercase()
+                .contains("application/xcp");
+            let response_protocol = response_header(&pending.response_headers, "x-xc-proto-res");
             match state
                 .crypto
                 .as_mut()
@@ -764,7 +807,11 @@ impl Plugin {
         };
 
         match pending.kind {
-            PendingKind::GuestRegister { identity, direction, next_cursor } => {
+            PendingKind::GuestRegister {
+                identity,
+                direction,
+                next_cursor,
+            } => {
                 let guest = match feed::parse_guest_response(&value, identity) {
                     Ok(guest) => guest,
                     Err(message) => {
@@ -807,7 +854,11 @@ impl Plugin {
                     page: Box::new(page),
                 }])
             }
-            PendingKind::Resolve { referer, post_id, media_id } => {
+            PendingKind::Resolve {
+                referer,
+                post_id,
+                media_id,
+            } => {
                 let post = match parser::parse_share_response(&value, &post_id) {
                     Ok(post) => post,
                     Err(message) => {
@@ -854,13 +905,19 @@ impl Plugin {
                 } else {
                     parser::sanitize_source_text(&post.text, 1024, true)
                 };
-                Ok(vec![StreamBuilder::direct_http(resource)
-                    .title(title)
-                    .kind(kind)
-                    .details(details)
-                    .into_command(pending.request_id)])
+                Ok(vec![
+                    StreamBuilder::direct_http(resource)
+                        .title(title)
+                        .kind(kind)
+                        .details(details)
+                        .into_command(pending.request_id),
+                ])
             }
-            PendingKind::BrowseShare { referer, post_id, mid } => {
+            PendingKind::BrowseShare {
+                referer,
+                post_id,
+                mid,
+            } => {
                 let post = match parser::parse_share_response(&value, &post_id) {
                     Ok(post) => post,
                     Err(message) => {
@@ -881,7 +938,6 @@ impl Plugin {
         }
     }
 }
-
 
 fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
@@ -951,7 +1007,9 @@ fn build_share_page(
     referer: &str,
 ) -> SourcePage {
     let description = parser::sanitize_source_text(&post.text, 512, false);
-    let author = post.author.as_deref()
+    let author = post
+        .author
+        .as_deref()
         .map(|value| parser::sanitize_source_text(value, 512, true))
         .filter(|value| !value.is_empty());
     let page_title = if description.is_empty() {
@@ -964,7 +1022,13 @@ fn build_share_page(
         let (kind, name, badge) = match media.kind {
             parser::MediaKind::Video => (
                 SourceEntryKind::Video,
-                if post.media.iter().filter(|item| item.kind == parser::MediaKind::Video).count() > 1 {
+                if post
+                    .media
+                    .iter()
+                    .filter(|item| item.kind == parser::MediaKind::Video)
+                    .count()
+                    > 1
+                {
                     format!("视频 {}", index + 1)
                 } else {
                     "视频".to_owned()
@@ -1024,30 +1088,38 @@ iris_plugin_sdk::export_typed_plugin!(Plugin, |plugin, event| {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer, share_request_body};
+    use super::{
+        build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
+        share_request_body,
+    };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
-    use iris_plugin_sdk::{api::SourceEntryKind, serde_json::{self, Value}};
-    
+    use iris_plugin_sdk::{
+        api::SourceEntryKind,
+        serde_json::{self, Value},
+    };
 
     #[test]
     fn browse_guest_and_recommend_events_roundtrip_through_the_typed_reply_codec() {
+        use iris_plugin_sdk::serde_json::json;
         use iris_plugin_sdk::{
-            api::v2::{Generation, HostCommand, HostEvent, Id, Reply, Role, MESSAGE_LIMIT, task::Task},
+            api::v2::{
+                Generation, HostCommand, HostEvent, Id, MESSAGE_LIMIT, Reply, Role, task::Task,
+            },
             json::{decode, encode},
             testing::{MockHost, init_event},
         };
-        use iris_plugin_sdk::serde_json::json;
 
-        fn scoped(window: u64, generation: Generation, body: HostEvent<iris_plugin_sdk::serde_json::Value>)
-            -> HostEvent<iris_plugin_sdk::serde_json::Value>
-        {
+        fn scoped(
+            window: u64,
+            generation: Generation,
+            body: HostEvent<iris_plugin_sdk::serde_json::Value>,
+        ) -> HostEvent<iris_plugin_sdk::serde_json::Value> {
             HostEvent::Window {
                 window: Id(window),
                 generation,
                 body: Box::new(body),
             }
         }
-
 
         // Exercise the SDK's real event JSON decoder before plugin dispatch.
         fn dispatch_event(
@@ -1121,7 +1193,8 @@ mod tests {
         let (guest_op, guest_task) = host.pop();
         assert!(matches!(guest_task, Task::HttpStart { method, .. } if method == "POST"));
 
-        let guest_json = r#"{"ret":1,"mid":123456,"token":"guest-token","pw":"guest-pw"}"#.as_bytes();
+        let guest_json =
+            r#"{"ret":1,"mid":123456,"token":"guest-token","pw":"guest-pw"}"#.as_bytes();
         let commands = complete_response(
             &mut plugin,
             &mut host,
@@ -1143,7 +1216,8 @@ mod tests {
             {"id":124,"content":"测试图片","member":{"name":"皮友B"},
              "imgs":[{"id":9002,"video":0,
                "url":"https://file.ippzone.com/img/view/id/9002.jpg"}]}
-        ]}}"#.as_bytes();
+        ]}}"#
+            .as_bytes();
         let commands = complete_response(
             &mut plugin,
             &mut host,
@@ -1155,12 +1229,15 @@ mod tests {
             feed_json,
         );
         assert_eq!(commands.len(), 1);
-        assert!(matches!(&commands[0], HostCommand::ProvideSourcePage { page, .. }
-            if page.entries.len() == 2));
+        assert!(
+            matches!(&commands[0], HostCommand::ProvideSourcePage { page, .. }
+            if page.entries.len() == 2)
+        );
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
         let bytes = encode(&Reply::Ok { ok: commands }, 64 * 1024).unwrap();
-        let decoded: Reply<HostCommand> = iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
+        let decoded: Reply<HostCommand> =
+            iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }] if page.entries.len() == 2)));
     }
@@ -1173,7 +1250,7 @@ mod tests {
         assert_eq!(value["pid"], 123);
         assert_eq!(value["mid"], 42);
         assert_eq!(value["type"], "post");
-        
+
         let referer = "https://h5.ippzone.com/pp/post/123?pid=123";
         let body = share_request_body("123", referer);
         let value: Value = serde_json::from_str(&body).unwrap();
@@ -1250,7 +1327,12 @@ mod tests {
                 },
             ],
         };
-        let page = build_share_page(&post, "123", Some("42"), "https://h5.ippzone.com/pp/post/123?pid=123&mid=42");
+        let page = build_share_page(
+            &post,
+            "123",
+            Some("42"),
+            "https://h5.ippzone.com/pp/post/123?pid=123&mid=42",
+        );
         assert_eq!(page.entries.len(), 3);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
@@ -1267,13 +1349,29 @@ mod tests {
             author: None,
             text: String::new(),
             media: vec![
-                MediaItem { kind: MediaKind::Video, id: "1".to_owned(), url: "https://cdn.ippzone.com/1.mp4".to_owned(), cover: None },
-                MediaItem { kind: MediaKind::Image, id: "2".to_owned(), url: "https://file.ippzone.com/2.jpg".to_owned(), cover: None },
+                MediaItem {
+                    kind: MediaKind::Video,
+                    id: "1".to_owned(),
+                    url: "https://cdn.ippzone.com/1.mp4".to_owned(),
+                    cover: None,
+                },
+                MediaItem {
+                    kind: MediaKind::Image,
+                    id: "2".to_owned(),
+                    url: "https://file.ippzone.com/2.jpg".to_owned(),
+                    cover: None,
+                },
             ],
         };
-        assert_eq!(super::select_media(&post, Some("2")).map(|item| item.id.as_str()), Some("2"));
+        assert_eq!(
+            super::select_media(&post, Some("2")).map(|item| item.id.as_str()),
+            Some("2")
+        );
         assert!(super::select_media(&post, Some("missing")).is_none());
-        assert_eq!(super::select_media(&post, None).map(|item| item.id.as_str()), Some("1"));
+        assert_eq!(
+            super::select_media(&post, None).map(|item| item.id.as_str()),
+            Some("1")
+        );
     }
 
     #[test]

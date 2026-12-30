@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use iris_plugin_sdk::{
-    api::{RemoteResource, SourceEntryKind},
     api::v2::source::{MediaDetails, SourceEntry, SourcePage},
+    api::{RemoteResource, SourceEntryKind},
     client::Host,
     serde_json::{Value, json},
 };
@@ -15,7 +15,8 @@ use crate::parser::{MediaKind, ParsedPost};
 pub const SOURCE_ID: &str = "recommend";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
-pub const H_UA: &str = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36";
+pub const H_UA: &str =
+    "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36";
 
 #[derive(Clone, Debug)]
 pub struct GuestIdentity {
@@ -46,7 +47,9 @@ pub struct FeedMedia {
     pub referer: String,
 }
 
-pub fn random_uuid_and_did(host: &mut impl Host) -> Result<PendingIdentity, iris_plugin_sdk::api::v2::ErrorCode> {
+pub fn random_uuid_and_did(
+    host: &mut impl Host,
+) -> Result<PendingIdentity, iris_plugin_sdk::api::v2::ErrorCode> {
     use iris_plugin_sdk::api::v2::ErrorCode;
     let mut bytes = [0u8; 32];
     host.random(&mut bytes)?;
@@ -73,10 +76,22 @@ fn format_uuid(mut bytes: [u8; 16]) -> String {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3],
-        bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11],
-        bytes[12], bytes[13], bytes[14], bytes[15]
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
     )
 }
 
@@ -108,19 +123,27 @@ pub fn guest_request_body(identity: &PendingIdentity, timestamp: u64) -> String 
         "token": "",
         "h_abi": "arm64",
         "android_id": "0123456789abcdef"
-    }).to_string()
+    })
+    .to_string()
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key).or_else(|| value.pointer(&format!("/data/{key}")))
+    value
+        .get(key)
+        .or_else(|| value.pointer(&format!("/data/{key}")))
 }
 
 pub fn parse_guest_response(
     value: &Value,
     identity: PendingIdentity,
 ) -> Result<GuestIdentity, String> {
-    if value.get("ret").and_then(Value::as_i64).is_some_and(|ret| ret != 1) {
-        let message = value.get("msg")
+    if value
+        .get("ret")
+        .and_then(Value::as_i64)
+        .is_some_and(|ret| ret != 1)
+    {
+        let message = value
+            .get("msg")
             .and_then(Value::as_str)
             .map(|value| crate::parser::sanitize_source_text(value, 1024, false))
             .filter(|value| !value.is_empty())
@@ -186,13 +209,16 @@ pub fn recommend_request_body(
         "session_id": session_id,
         "from_page": "other",
         "cur_page": "other"
-    }).to_string()
+    })
+    .to_string()
 }
 
 /// Convert the Iris page cursor into an upstream direction and a fresh Iris cursor.
 /// The upstream API only accepts "up"/"down", but Iris requires every next_page token
 /// to be different from the cursor that produced the page.
-pub fn recommend_page_request(cursor: Option<&str>) -> Result<(&'static str, String), &'static str> {
+pub fn recommend_page_request(
+    cursor: Option<&str>,
+) -> Result<(&'static str, String), &'static str> {
     match cursor {
         None => Ok(("up", "down:1".to_owned())),
         // Recover a view created by 0.9.4, which used the static "down" cursor.
@@ -219,7 +245,9 @@ pub fn build_feed_page(
 
     for post in posts {
         let post_text = crate::parser::sanitize_source_text(&post.text, 512, false);
-        let author = post.author.as_deref()
+        let author = post
+            .author
+            .as_deref()
             .map(|value| crate::parser::sanitize_source_text(value, 512, true))
             .filter(|value| !value.is_empty());
         for (index, media) in post.media.iter().enumerate() {
@@ -276,18 +304,21 @@ pub fn build_feed_page(
                 actions: Vec::new(),
                 playable_folder: false,
             });
-            cached.push((entry_id, FeedMedia {
-                post_id: post.id.clone(),
-                media_id: media.id.clone(),
-                index,
-                url: media.url.clone(),
-                cover: media.cover.clone(),
-                title,
-                description: post_text.clone(),
-                author: author.clone(),
-                kind: media.kind,
-                referer,
-            }));
+            cached.push((
+                entry_id,
+                FeedMedia {
+                    post_id: post.id.clone(),
+                    media_id: media.id.clone(),
+                    index,
+                    url: media.url.clone(),
+                    cover: media.cover.clone(),
+                    title,
+                    description: post_text.clone(),
+                    author: author.clone(),
+                    kind: media.kind,
+                    referer,
+                },
+            ));
         }
     }
 
@@ -312,10 +343,16 @@ pub fn build_feed_page(
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine as _;
-    use super::{GuestIdentity, PendingIdentity, build_feed_page, guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body};
+    use super::{
+        GuestIdentity, PendingIdentity, build_feed_page, guest_request_body, parse_guest_response,
+        recommend_page_request, recommend_request_body,
+    };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
-    use iris_plugin_sdk::{api::SourceEntryKind, serde_json::{self, json}};
+    use base64::Engine as _;
+    use iris_plugin_sdk::{
+        api::SourceEntryKind,
+        serde_json::{self, json},
+    };
 
     #[test]
     fn timestamp_uses_the_iris_host_unix_clock() {
@@ -343,9 +380,13 @@ mod tests {
             token: "guest-token".into(),
             pw: "guest-pw".into(),
         };
-        let feed_body: serde_json::Value = serde_json::from_str(
-            &recommend_request_body(&guest, "feed-session", "up", 1_798_448_396_791)
-        ).unwrap();
+        let feed_body: serde_json::Value = serde_json::from_str(&recommend_request_body(
+            &guest,
+            "feed-session",
+            "up",
+            1_798_448_396_791,
+        ))
+        .unwrap();
         assert_eq!(feed_body["direction"], "up");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
@@ -361,8 +402,12 @@ mod tests {
         ] {
             let guest = parse_guest_response(
                 &value,
-                PendingIdentity { uuid:"u".into(), did:"d".into() }
-            ).unwrap();
+                PendingIdentity {
+                    uuid: "u".into(),
+                    did: "d".into(),
+                },
+            )
+            .unwrap();
             assert_eq!(guest.mid, 123);
             assert_eq!(guest.token, "t");
             assert_eq!(guest.pw, "p");
@@ -412,8 +457,7 @@ mod tests {
         assert_eq!(second_direction, "down");
         assert_eq!(second_cursor, "down:2");
 
-        let (third_direction, third_cursor) =
-            recommend_page_request(Some(&second_cursor)).unwrap();
+        let (third_direction, third_cursor) = recommend_page_request(Some(&second_cursor)).unwrap();
         assert_eq!(third_direction, "down");
         assert_eq!(third_cursor, "down:3");
         assert_ne!(first_cursor, second_cursor);
@@ -435,7 +479,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn feed_page_sanitizes_untrusted_text_and_bounds_descriptions() {
         let long_text = format!("{}\u{202e}\u{0001}", "搞笑".repeat(400));
@@ -456,7 +499,10 @@ mod tests {
         assert!(entry.description.as_ref().unwrap().len() <= 512);
         assert!(!entry.description.as_ref().unwrap().contains('\u{202e}'));
         assert_eq!(entry.subtitle.as_deref(), Some("作者"));
-        assert_eq!(entry.details.as_ref().unwrap().creator.as_deref(), Some("作者"));
+        assert_eq!(
+            entry.details.as_ref().unwrap().creator.as_deref(),
+            Some("作者")
+        );
         assert!(!entry.name.contains('\u{202e}'));
         assert_eq!(cached[0].1.author.as_deref(), Some("作者"));
     }
@@ -469,8 +515,18 @@ mod tests {
             author: None,
             text: "内容".into(),
             media: vec![
-                MediaItem { kind: MediaKind::Video, id: "9001".into(), url: "https://video03.szsttkj.com/a.mp4".into(), cover: None },
-                MediaItem { kind: MediaKind::Video, id: "9001".into(), url: "https://video03.szsttkj.com/a.mp4".into(), cover: None },
+                MediaItem {
+                    kind: MediaKind::Video,
+                    id: "9001".into(),
+                    url: "https://video03.szsttkj.com/a.mp4".into(),
+                    cover: None,
+                },
+                MediaItem {
+                    kind: MediaKind::Video,
+                    id: "9001".into(),
+                    url: "https://video03.szsttkj.com/a.mp4".into(),
+                    cover: None,
+                },
             ],
         };
         let (page, cached) = build_feed_page(vec![post], "down:1".to_owned());
@@ -495,5 +551,4 @@ mod tests {
         let decoded = super::STANDARD.decode(encoded).unwrap();
         assert_eq!(decoded.as_slice(), &bytes[..]);
     }
-
 }

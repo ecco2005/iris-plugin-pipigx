@@ -69,13 +69,15 @@ impl CryptoSession {
     /// back to the original cat-prefixed key, matching NetCrypto.getProtocolKey.
     pub fn protocol_header(&self, host: &mut impl Host) -> Result<&str, ErrorCode> {
         let now = unix_seconds(host)?;
-        Ok(match (
-            self.response_protocol_header.as_deref(),
-            self.response_protocol_expires_at,
-        ) {
-            (Some(header), Some(expires_at)) if now <= expires_at => header,
-            _ => &self.default_protocol_header,
-        })
+        Ok(
+            match (
+                self.response_protocol_header.as_deref(),
+                self.response_protocol_expires_at,
+            ) {
+                (Some(header), Some(expires_at)) if now <= expires_at => header,
+                _ => &self.default_protocol_header,
+            },
+        )
     }
 
     /// NetCrypto.setProtocolKey accepts response headers shaped like
@@ -121,11 +123,7 @@ impl CryptoSession {
     }
 
     /// Encrypt one JSON request body and prepend the 16-byte native IV header.
-    pub fn encode_request(
-        &self,
-        host: &mut impl Host,
-        plain: &[u8],
-    ) -> Result<Vec<u8>, ErrorCode> {
+    pub fn encode_request(&self, host: &mut impl Host, plain: &[u8]) -> Result<Vec<u8>, ErrorCode> {
         encode_aes128_cbc(host, &self.aes_key, plain)
     }
 
@@ -163,37 +161,79 @@ fn unix_seconds(host: &mut impl Host) -> Result<u64, ErrorCode> {
 // The Android libnet_crypto implementation uses the MD5 compression function and
 // padding, but with an app-specific initial state instead of RFC 1321's IV.
 // This vector was verified against NetCrypto.sign(url, body) in the ARM64 library.
-const NATIVE_MD5_IV: [u32; 4] = [
-    0x6755_2301,
-    0xedcd_ab89,
-    0x98ba_defe,
-    0x1632_5476,
-];
+const NATIVE_MD5_IV: [u32; 4] = [0x6755_2301, 0xedcd_ab89, 0x98ba_defe, 0x1632_5476];
 
 const MD5_SHIFTS: [u32; 64] = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 ];
 
 const MD5_K: [u32; 64] = [
-    0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee,
-    0xf57c_0faf, 0x4787_c62a, 0xa830_4613, 0xfd46_9501,
-    0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be,
-    0x6b90_1122, 0xfd98_7193, 0xa679_438e, 0x49b4_0821,
-    0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa,
-    0xd62f_105d, 0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8,
-    0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed,
-    0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a,
-    0xfffa_3942, 0x8771_f681, 0x6d9d_6122, 0xfde5_380c,
-    0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70,
-    0x289b_7ec6, 0xeaa1_27fa, 0xd4ef_3085, 0x0488_1d05,
-    0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665,
-    0xf429_2244, 0x432a_ff97, 0xab94_23a7, 0xfc93_a039,
-    0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
-    0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1,
-    0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb, 0xeb86_d391,
+    0xd76a_a478,
+    0xe8c7_b756,
+    0x2420_70db,
+    0xc1bd_ceee,
+    0xf57c_0faf,
+    0x4787_c62a,
+    0xa830_4613,
+    0xfd46_9501,
+    0x6980_98d8,
+    0x8b44_f7af,
+    0xffff_5bb1,
+    0x895c_d7be,
+    0x6b90_1122,
+    0xfd98_7193,
+    0xa679_438e,
+    0x49b4_0821,
+    0xf61e_2562,
+    0xc040_b340,
+    0x265e_5a51,
+    0xe9b6_c7aa,
+    0xd62f_105d,
+    0x0244_1453,
+    0xd8a1_e681,
+    0xe7d3_fbc8,
+    0x21e1_cde6,
+    0xc337_07d6,
+    0xf4d5_0d87,
+    0x455a_14ed,
+    0xa9e3_e905,
+    0xfcef_a3f8,
+    0x676f_02d9,
+    0x8d2a_4c8a,
+    0xfffa_3942,
+    0x8771_f681,
+    0x6d9d_6122,
+    0xfde5_380c,
+    0xa4be_ea44,
+    0x4bde_cfa9,
+    0xf6bb_4b60,
+    0xbebf_bc70,
+    0x289b_7ec6,
+    0xeaa1_27fa,
+    0xd4ef_3085,
+    0x0488_1d05,
+    0xd9d4_d039,
+    0xe6db_99e5,
+    0x1fa2_7cf8,
+    0xc4ac_5665,
+    0xf429_2244,
+    0x432a_ff97,
+    0xab94_23a7,
+    0xfc93_a039,
+    0x655b_59c3,
+    0x8f0c_cc92,
+    0xffef_f47d,
+    0x8584_5dd1,
+    0x6fa8_7e4f,
+    0xfe2c_e6e0,
+    0xa301_4314,
+    0x4e08_11a1,
+    0xf753_7e82,
+    0xbd3a_f235,
+    0x2ad7_d2bb,
+    0xeb86_d391,
 ];
 
 fn native_md5(input: &[u8]) -> [u8; 16] {
@@ -294,11 +334,7 @@ fn encode_aes128_cbc(
     Ok(output)
 }
 
-fn decode_aes128_cbc(
-    key: &[u8; 16],
-    body: &[u8],
-    gzip: bool,
-) -> Result<Vec<u8>, ErrorCode> {
+fn decode_aes128_cbc(key: &[u8; 16], body: &[u8], gzip: bool) -> Result<Vec<u8>, ErrorCode> {
     if body.len() < 32 || (body.len() - 16) % 16 != 0 || body.len() > MAX_GZIP_BYTES {
         return Err(ErrorCode::InvalidArgument);
     }
@@ -336,8 +372,8 @@ fn decode_aes128_cbc(
 
 #[cfg(test)]
 mod tests {
+    use super::{CryptoSession, STANDARD, decode_aes128_cbc, encode_aes128_cbc};
     use base64::Engine as _;
-    use super::{decode_aes128_cbc, encode_aes128_cbc, CryptoSession, STANDARD};
     use iris_plugin_sdk::{
         api::v2::{ErrorCode, Id, task::Task},
         client::Host,
@@ -388,8 +424,11 @@ mod tests {
             let encrypted = encode_aes128_cbc(&mut host, &key, &plain).unwrap();
             let prefix_len = 16 - (len % 16);
             assert_eq!(encrypted[1], prefix_len as u8);
-            assert_eq!(encrypted.len(), 16 + prefix_len + len,
-                "native NoPadding framing must not append an extra block");
+            assert_eq!(
+                encrypted.len(),
+                16 + prefix_len + len,
+                "native NoPadding framing must not append an extra block"
+            );
             assert_eq!(decode_aes128_cbc(&key, &encrypted, false).unwrap(), plain);
         }
     }
@@ -398,7 +437,12 @@ mod tests {
     fn protocol_header_uses_cat_prefix_and_rsa_2048_envelope() {
         let mut host = DeterministicHost(31);
         let session = CryptoSession::new(&mut host).unwrap();
-        assert!(session.protocol_header(&mut host).unwrap().starts_with("cat-"));
+        assert!(
+            session
+                .protocol_header(&mut host)
+                .unwrap()
+                .starts_with("cat-")
+        );
         let encrypted_key = STANDARD
             .decode(&session.protocol_header(&mut host).unwrap()[4..])
             .unwrap();
@@ -411,7 +455,9 @@ mod tests {
         let mut session = CryptoSession::new(&mut host).unwrap();
         let plain = br#"{"ret":1}"#;
         assert_eq!(
-            session.decode_api_response(&mut host, plain, None, true).unwrap(),
+            session
+                .decode_api_response(&mut host, plain, None, true)
+                .unwrap(),
             plain
         );
     }
