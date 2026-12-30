@@ -1628,7 +1628,7 @@ mod tests {
     #[test]
     fn reopening_browse_sidebar_refreshes_only_on_visibility_transition() {
         use iris_plugin_sdk::{
-            api::v2::{HostEvent, SidebarTab},
+            api::v2::{HostCommand, HostEvent, SidebarTab},
             testing::MockHost,
         };
 
