@@ -57,3 +57,13 @@ python3 -B package.py --locked --verify-reproducible --versioned-copy
 ```
 
 构建产物：target/wasm32-unknown-unknown/release/iris_plugin_pipigx.wasm，复制并命名为 plugin.wasm，与 plugin.json 放在同一插件目录。
+
+## v0.9.17 更新
+
+- 新增皮皮搞笑手机号＋密码登录入口，可从推荐列表的「登录皮皮搞笑账号」进入。
+- 按官方客户端规则在本地计算密码摘要；不保存原始密码。
+- 登录成功后仅将账号 ID（mid）和访问令牌（token）保存在 Iris 系统凭据库；支持下次启动自动读取和退出登录。
+- 保留游客推荐模式；账号凭据读取失败时自动回退游客模式。
+- 推荐列表标明当前账号状态，并继续支持视频与图片原生播放。
+- 完善推荐侧栏重新打开时的自动刷新事件处理。完整自动刷新仍需 Iris 合入宿主唤醒补丁 PR #4。
+- 本版本支持手机号＋密码登录；短信验证码登录因官方图形验证流程未接入，暂不支持。
