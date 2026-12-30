@@ -627,7 +627,12 @@ impl Plugin {
                 ],
                 None,
             )
-            .submit_label("登录");
+            .label(
+                "短信验证码登录暂未开放：官方流程需要数美安全验证，当前 Iris 插件无法承载该验证码网页。",
+                true,
+                false,
+            )
+            .submit_label("密码登录");
         if state.account_logged_in {
             let mid = state.guest.as_ref().map(|g| g.mid).unwrap_or_default();
             modal = modal
@@ -888,16 +893,24 @@ impl Plugin {
                 )]);
             }
         };
+        // Match the official native Android client for the account endpoint.
+        // The other Pipi endpoints are browser-style H5 requests and keep their
+        // Origin/Referer and mobile Chrome user agent.
+        let mut headers = vec![
+            ("Content-Type".into(), "application/json;charset=utf-8".into()),
+            ("Accept".into(), "application/json".into()),
+        ];
+        if is_password_login {
+            headers.push(("User-Agent".into(), feed::USER_AGENT.into()));
+        } else {
+            headers.push(("Origin".into(), origin));
+            headers.push(("Referer".into(), referer));
+            headers.push(("User-Agent".into(), feed::H_UA.into()));
+        }
         let submit = host.submit(&Task::HttpStart {
             method: "POST".into(),
             url: url.into(),
-            headers: vec![
-                ("Content-Type".into(), "application/json;charset=utf-8".into()),
-                ("Accept".into(), "application/json".into()),
-                ("Origin".into(), origin),
-                ("Referer".into(), referer),
-                ("User-Agent".into(), "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36".into()),
-            ],
+            headers,
             body_handle: Some(body_blob),
             stream_body: false,
             follow_redirects: true,
