@@ -140,9 +140,10 @@ impl Plugin {
                                     None,
                                 )]);
                             }
-                            let fresh_root = folder_id.is_none()
-                                && page.as_deref().is_none_or(str::is_empty);
-                            if refresh_view || fresh_root {
+                            if should_reset_recommendation_session(
+                                folder_id.as_deref(),
+                                page.as_deref(),
+                            ) {
                                 // Every visit to the recommendation root starts a new feed.
                                 // A non-empty page cursor is the only path that continues
                                 // the current session for ordinary downward pagination.
@@ -993,8 +994,15 @@ impl Plugin {
     }
 }
 
-/// Resolve a browse cursor. Root navigation resumes the saved upstream cursor,
-/// while the first-ever browse starts a new recommendation session at "up".
+/// Resolve an upstream cursor after the caller has reset state for a fresh root visit.
+/// Explicit non-empty Iris cursors continue the current recommendation session.
+fn should_reset_recommendation_session(folder_id: Option<&str>, page: Option<&str>) -> bool {
+    folder_id == Some(feed::REFRESH_FOLDER_ID)
+        || (folder_id.is_none() && page.is_none_or(str::is_empty))
+}
+
+/// Resolve an upstream cursor after the caller has reset state for a fresh root visit.
+/// Explicit non-empty Iris cursors continue the current recommendation session.
 fn recommendation_page_request(
     state: &WindowState,
     requested_cursor: Option<&str>,
@@ -1534,6 +1542,13 @@ mod tests {
         );
 
         // Reopening the root is a fresh visit, not a continuation of the old cursor.
+        assert!(super::should_reset_recommendation_session(None, None));
+        assert!(super::should_reset_recommendation_session(None, Some("")));
+        assert!(!super::should_reset_recommendation_session(None, Some("down:2")));
+        assert!(super::should_reset_recommendation_session(
+            Some(crate::feed::REFRESH_FOLDER_ID),
+            None
+        ));
         super::reset_recommendation_session(&mut state);
         let (direction, next_cursor) = super::recommendation_page_request(&state, None).unwrap();
         assert_eq!(direction, "up");
