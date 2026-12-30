@@ -9,7 +9,7 @@ use iris_plugin_sdk::{
     api::{
         RemoteResource, SourceEntryKind, SourceErrorKind,
         v2::{
-            ErrorCode, Generation, HostCommand, HostEvent, Id,
+            ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
             source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
             task::Task,
             task_result::{HttpResult, ReadResult},
@@ -30,6 +30,8 @@ const USER_AGENT: &str =
 #[derive(Default)]
 pub struct Plugin {
     windows: BTreeMap<Id, WindowState>,
+    /// Whether the recommendation browser was visible in the last workspace update.
+    browse_sidebar_visible: Option<bool>,
 }
 
 #[derive(Default)]
@@ -88,6 +90,21 @@ impl Plugin {
         event: HostEvent<Value>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         match event {
+            HostEvent::WorkspaceChanged { sidebar_open, sidebar_mode, .. } => {
+                let browse_visible = sidebar_open && sidebar_mode == SidebarTab::Browse;
+                let reopened = self.browse_sidebar_visible == Some(false) && browse_visible;
+                self.browse_sidebar_visible = Some(browse_visible);
+                if reopened {
+                    // The sidebar can be hidden and shown again without a new SourceBrowse.
+                    // RefreshSource is harmless when another source is active; the host only
+                    // refreshes this source when it is the one currently displayed.
+                    Ok(vec![HostCommand::RefreshSource {
+                        source_id: feed::SOURCE_ID.to_owned(),
+                    }])
+                } else {
+                    Ok(Vec::new())
+                }
+            }
             HostEvent::WindowClosed { window } => {
                 self.windows.remove(&window);
                 Ok(Vec::new())
@@ -1604,4 +1621,35 @@ mod tests {
         assert_eq!(next_cursor, "down:1");
         assert!(state.feed_session_id.is_none());
     }
+    #[test]
+    fn reopening_browse_sidebar_refreshes_only_on_visibility_transition() {
+        use iris_plugin_sdk::{api::v2::{HostEvent, SidebarTab}, testing::MockHost};
+
+        let mut plugin = super::Plugin::default();
+        let mut host = MockHost::default();
+        let update = |sidebar_open, sidebar_mode| HostEvent::WorkspaceChanged {
+            locale: "zh-CN".into(),
+            theme_mode: "dark".into(),
+            active_theme_id: "graphite".into(),
+            fullscreen: false,
+            always_on_top: false,
+            sidebar_open,
+            sidebar_mode,
+        };
+
+        // First workspace snapshot seeds state; it must not race the initial browse.
+        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap().is_empty());
+        // Closing the sidebar arms the next open transition.
+        assert!(plugin.on_event(&mut host, update(false, SidebarTab::Browse)).unwrap().is_empty());
+        let commands = plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap();
+        assert!(matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend"));
+
+        // Theme and locale changes while the browse sidebar remains open do not refetch.
+        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap().is_empty());
+        // Switching to Playlist then back to Browse is also a new browse activation.
+        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Playlist)).unwrap().is_empty());
+        let commands = plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap();
+        assert!(matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend"));
+    }
+
 }
