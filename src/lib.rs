@@ -57,9 +57,11 @@ enum PendingKind {
         identity: feed::PendingIdentity,
         direction: String,
         next_cursor: String,
+        folder_id: Option<String>,
     },
     RecommendFeed {
         next_cursor: String,
+        folder_id: Option<String>,
     },
     Resolve {
         referer: String,
@@ -111,20 +113,21 @@ impl Plugin {
                         ..
                     } => {
                         if source_id == feed::SOURCE_ID {
-                            if folder_id.is_some() {
+                            let refresh_view = folder_id
+                                .as_deref()
+                                .is_some_and(|id| id == feed::REFRESH_FOLDER_ID);
+                            if folder_id.is_some() && !refresh_view {
                                 return Ok(vec![source_error(
                                     request_id,
-                                    "推荐内容没有子目录",
+                                    "推荐内容没有这个子目录",
                                     SourceErrorKind::Config,
                                     None,
                                 )]);
                             }
                             match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => {
-                                    // Root navigation starts a new Iris listing, but it must
-                                    // continue the upstream feed session from the last cursor.
-                                    // Resetting the session and asking for "up" only repeats
-                                    // the same first recommendation batch.
+                                    // Root navigation and the visible refresh row both continue
+                                    // the upstream session from its saved cursor.
                                     if page.as_deref().is_none_or(str::is_empty) {
                                         state.feed_media.clear();
                                     }
@@ -134,6 +137,7 @@ impl Plugin {
                                         request_id,
                                         direction,
                                         next_cursor,
+                                        folder_id,
                                     )
                                 }
                                 Err(message) => Ok(vec![source_error(
@@ -359,6 +363,7 @@ impl Plugin {
         request_id: Id,
         direction: &str,
         next_cursor: String,
+        folder_id: Option<String>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
@@ -407,11 +412,12 @@ impl Plugin {
                     identity,
                     direction: direction.to_owned(),
                     next_cursor,
+                    folder_id,
                 },
                 0,
             );
         }
-        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor)
+        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id)
     }
 
     fn begin_recommend_feed<H: Host>(
@@ -420,6 +426,7 @@ impl Plugin {
         request_id: Id,
         direction: &str,
         next_cursor: String,
+        folder_id: Option<String>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
@@ -477,7 +484,10 @@ impl Plugin {
             request_id,
             &format!("{}/index/recommend", feed::API_BASE),
             body,
-            PendingKind::RecommendFeed { next_cursor },
+            PendingKind::RecommendFeed {
+                next_cursor,
+                folder_id,
+            },
             guest.mid,
         )
     }
@@ -822,6 +832,7 @@ impl Plugin {
                 identity,
                 direction,
                 next_cursor,
+                folder_id,
             } => {
                 let guest = match feed::parse_guest_response(&value, identity) {
                     Ok(guest) => guest,
@@ -835,9 +846,19 @@ impl Plugin {
                     }
                 };
                 state.guest = Some(guest);
-                Self::begin_recommend_feed(host, state, pending.request_id, &direction, next_cursor)
+                Self::begin_recommend_feed(
+                    host,
+                    state,
+                    pending.request_id,
+                    &direction,
+                    next_cursor,
+                    folder_id,
+                )
             }
-            PendingKind::RecommendFeed { next_cursor } => {
+            PendingKind::RecommendFeed {
+                next_cursor,
+                folder_id,
+            } => {
                 let posts = match parser::parse_recommend_response(&value) {
                     Ok(posts) => posts,
                     Err(message) => {
@@ -852,7 +873,7 @@ impl Plugin {
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
-                let (page, cached) = feed::build_feed_page(posts, next_cursor);
+                let (page, cached) = feed::build_feed_page(posts, next_cursor, folder_id);
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
                 }
