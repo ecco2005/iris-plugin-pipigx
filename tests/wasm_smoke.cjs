@@ -243,7 +243,7 @@ async function main() {
   assert.equal(loginPayload.pw, '5f4dcc3b5aa765d6');
   assert.equal(loginPayload.region_code, 86);
   assert.equal(loginPayload.loginfrom, 'other');
-  assert.equal(loginPayload.loginto, 'other');
+  assert.equal(loginPayload.loginto, 'wholepage');
   assert.ok(loginStart.task.headers.some(pair =>
     pair[0] === 'User-Agent' &&
     pair[1].startsWith('okhttp/3.12.2 Zuiyou_lite/')
