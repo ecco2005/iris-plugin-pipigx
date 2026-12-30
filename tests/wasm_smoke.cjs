@@ -222,6 +222,9 @@ async function main() {
   assert.ok(phoneWidget, 'phone input is present');
   assert.ok(passwordWidget && passwordWidget.secret, 'password input is masked');
   assert.ok(accountWidgets.some(w => w.kind === 'select' && w.id === 'region_code'));
+  assert.ok(accountWidgets.some(w =>
+    w.kind === 'label' && w.text.includes('短信验证码登录暂未开放')
+  ), 'SMS login limitation is plainly disclosed in the account modal');
 
   // Password login uses the Android client's MD5-prefix format and persists only mid/token.
   callEvent(windowEvent({
@@ -241,6 +244,13 @@ async function main() {
   assert.equal(loginPayload.region_code, 86);
   assert.equal(loginPayload.loginfrom, 'other');
   assert.equal(loginPayload.loginto, 'other');
+  assert.ok(loginStart.task.headers.some(pair =>
+    pair[0] === 'User-Agent' &&
+    pair[1].startsWith('okhttp/3.12.2 Zuiyou_lite/')
+  ), 'password login uses the official native Android user agent');
+  assert.ok(!loginStart.task.headers.some(pair =>
+    pair[0] === 'Origin' || pair[0] === 'Referer'
+  ), 'native password login does not send browser-only origin/referer headers');
 
   const loginRead = completeHttpStart(loginStart.id, loginStart.task.url, 9003, 'PipiLoginHttpStartCompleted');
   const loginCommands = completeRead(
