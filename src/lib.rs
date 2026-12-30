@@ -60,6 +60,7 @@ fn reset_recommendation_session(state: &mut WindowState) {
 }
 
 struct SecretContinuation {
+    request_id: Id,
     identity: feed::PendingIdentity,
     direction: String,
     next_cursor: String,
@@ -506,6 +507,7 @@ impl Plugin {
             state.secret_pending.insert(
                 operation_id,
                 SecretContinuation {
+                    request_id,
                     identity,
                     direction: direction.to_owned(),
                     next_cursor,
@@ -679,7 +681,7 @@ impl Plugin {
                 return Self::begin_recommend_feed(
                     host,
                     state,
-                    Id(0),
+                    pending.request_id,
                     &pending.direction,
                     pending.next_cursor,
                     pending.folder_id,
@@ -690,7 +692,7 @@ impl Plugin {
         Self::begin_guest_register(
             host,
             state,
-            Id(0),
+            pending.request_id,
             pending.identity,
             &pending.direction,
             pending.next_cursor,
@@ -948,7 +950,8 @@ impl Plugin {
                     if !(200..300).contains(&status) {
                         host.close(stream_handle);
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                             format!("皮皮搞笑接口返回 HTTP {status}"),
                             SourceErrorKind::Network,
                         )]);
@@ -965,7 +968,8 @@ impl Plugin {
                         Err(error) => {
                             host.close(stream_handle);
                             Ok(vec![pending_error(
-                                &pending,
+                                pending.request_id,
+                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                                 format!("启动皮皮搞笑响应读取失败：{error:?}"),
                                 SourceErrorKind::Network,
                             )])
@@ -975,13 +979,15 @@ impl Plugin {
                 Ok(HttpResult::Upload { stream_handle, .. }) => {
                     host.close(stream_handle);
                     Ok(vec![pending_error(
-                        &pending,
+                        pending.request_id,
+                        matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                         "皮皮搞笑接口没有返回响应",
                         SourceErrorKind::Network,
                     )])
                 }
                 Err(error) => Ok(vec![pending_error(
-                    &pending,
+                    pending.request_id,
+                    matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                     format!("读取皮皮搞笑接口响应失败：{error}"),
                     SourceErrorKind::Network,
                 )]),
@@ -996,7 +1002,8 @@ impl Plugin {
                                 host.close(stream);
                             }
                             return Ok(vec![pending_error(
-                                &pending,
+                                pending.request_id,
+                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                                 format!("读取皮皮搞笑响应数据失败：{error:?}"),
                                 SourceErrorKind::Network,
                             )]);
@@ -1007,7 +1014,8 @@ impl Plugin {
                             host.close(stream);
                         }
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                             "皮皮搞笑返回内容过大，已停止读取",
                             SourceErrorKind::Network,
                         )]);
@@ -1031,7 +1039,8 @@ impl Plugin {
                         Err(error) => {
                             host.close(stream);
                             Ok(vec![pending_error(
-                                &pending,
+                                pending.request_id,
+                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                                 format!("继续读取皮皮搞笑响应失败：{error:?}"),
                                 SourceErrorKind::Network,
                             )])
@@ -1043,7 +1052,8 @@ impl Plugin {
                         host.close(stream);
                     }
                     Ok(vec![pending_error(
-                        &pending,
+                        pending.request_id,
+                        matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
                         format!("读取帖子数据失败：{error}"),
                         SourceErrorKind::Network,
                     )])
@@ -1077,7 +1087,8 @@ impl Plugin {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     return Ok(vec![pending_error(
-                        &pending,
+                        pending.request_id,
+                        is_password_login,
                         format!("解密皮皮搞笑响应失败：{error}"),
                         SourceErrorKind::Network,
                     )]);
@@ -1091,13 +1102,15 @@ impl Plugin {
             Ok(value) => value,
             Err(_) => {
                 return Ok(vec![pending_error(
-                    &pending,
+                    pending.request_id,
+                    is_password_login,
                     "皮皮搞笑返回了无法识别的数据",
                     SourceErrorKind::Network,
                 )]);
             }
         };
 
+        let is_password_login = matches!(&pending.kind, PendingKind::PasswordLogin { .. });
         match pending.kind {
             PendingKind::GuestRegister {
                 identity,
@@ -1109,7 +1122,8 @@ impl Plugin {
                     Ok(guest) => guest,
                     Err(message) => {
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            is_password_login,
                             message,
                             SourceErrorKind::Network,
                         )]);
@@ -1164,7 +1178,8 @@ impl Plugin {
                     Ok(posts) => posts,
                     Err(message) => {
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            is_password_login,
                             message,
                             SourceErrorKind::NotFound,
                         )]);
@@ -1199,7 +1214,8 @@ impl Plugin {
                     Ok(post) => post,
                     Err(message) => {
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            is_password_login,
                             message,
                             SourceErrorKind::NotFound,
                         )]);
@@ -1207,7 +1223,8 @@ impl Plugin {
                 };
                 let Some(item) = select_media(&post, media_id.as_deref()) else {
                     return Ok(vec![pending_error(
-                        &pending,
+                        pending.request_id,
+                        is_password_login,
                         "帖子中没有可用的视频或图片",
                         SourceErrorKind::NotFound,
                     )]);
@@ -1256,7 +1273,8 @@ impl Plugin {
                     Ok(post) => post,
                     Err(message) => {
                         return Ok(vec![pending_error(
-                            &pending,
+                            pending.request_id,
+                            is_password_login,
                             message,
                             SourceErrorKind::NotFound,
                         )]);
@@ -1292,15 +1310,16 @@ fn recommendation_page_request(
 }
 
 fn pending_error(
-    pending: &PendingRequest,
+    request_id: Id,
+    is_password_login: bool,
     message: impl Into<String>,
     kind: SourceErrorKind,
 ) -> HostCommand {
     let message = message.into();
-    if matches!(&pending.kind, PendingKind::PasswordLogin { .. }) {
+    if is_password_login {
         ui::toast(message)
     } else {
-        source_error(pending.request_id, message, kind, None)
+        source_error(request_id, message, kind, None)
     }
 }
 
