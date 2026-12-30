@@ -1,0 +1,79 @@
+name: Inspect Pipi auth endpoint flow (temporary)
+on:
+  push:
+    branches: [analysis/pipi-auth-endpoints]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download official Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors --retry-delay 2 --connect-timeout 25 --max-time 720 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o /tmp/pipigx.apk
+          unzip -tq /tmp/pipigx.apk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors \
+            'https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip' -o /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+      - name: Extract auth service, SMS and captcha endpoint definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          JADX_EXIT=0
+          /tmp/jadx/bin/jadx --threads-count 8 --no-res --show-bad-code --output-dir /tmp/pipigx-src /tmp/pipigx.apk >/tmp/jadx.log 2>&1 || JADX_EXIT=$?
+          echo "JADX_EXIT=$JADX_EXIT"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path("/tmp/pipigx-src/sources")
+          exact=[
+            "cn/xiaochuankeji/zuiyouLite/api/account/AccountService.java",
+            "z6/d.java",
+            "h7/a.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/login/ActivityLoginNew.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/login/LoginCaptchaActivity.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/bindphone/verifyCode/PhoneVerifyCodeNewView.java",
+          ]
+          terms=re.compile(r"(?i)(loginCaptcha|send.*verify|verify.*code|sms|captcha|login\s*\(|nonce\s*\(|@POST|@GET|@Headers|h_sm|loginto|loginfrom)")
+          redact=re.compile(r'(?i)(api.?key|app.?key|secret|private.?key|public.?key|token|authorization)')
+          for rel in exact:
+            p=root/rel
+            if not p.exists():
+              print("\\n===== MISSING "+rel+" =====")
+              continue
+            lines=p.read_text(errors="replace").splitlines()
+            print(f"\\n===== {rel} ({len(lines)} lines) =====")
+            hits=[i for i,line in enumerate(lines) if terms.search(line)]
+            ranges=[]
+            for i in hits:
+              a,b=max(0,i-8),min(len(lines),i+14)
+              if ranges and a<=ranges[-1][1]: ranges[-1]=(ranges[-1][0],max(ranges[-1][1],b))
+              else: ranges.append((a,b))
+            for a,b in ranges[:55]:
+              print(f"--- {a+1}-{b} ---")
+              for j in range(a,b):
+                line=lines[j]
+                if redact.search(line): line=re.sub(r'"[^"]{8,}"','"<redacted>"',line)
+                print(f"{j+1}: {line[:420]}")
+          print("\\n===== OTHER LOGIN-CAPTCHA CLASS PATHS =====")
+          count=0
+          for p in root.rglob("*.java"):
+            name=str(p.relative_to(root)).lower()
+            if any(t in name for t in ("captcha","verifycode","accountservice")) and p not in [root/x for x in exact]:
+              print(name)
+              count+=1
+              if count>=120: break
+          PY
