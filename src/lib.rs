@@ -588,11 +588,29 @@ impl Plugin {
         password: &str,
         region_code: u32,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
-        let identity = match feed::random_uuid_and_did(host) {
-            Ok(identity) => identity,
-            Err(error) => return Ok(vec![ui::toast(format!("创建登录会话失败：{error:?}"))]),
+        // Android uses the current device identity, mid, and token for the login
+        // request. Reuse the active guest/account session rather than creating a
+        // new device id only for this login attempt.
+        let guest = match state.guest.as_ref() {
+            Some(guest) => guest.clone(),
+            None => {
+                return Ok(vec![ui::toast(
+                    "皮皮搞笑游客会话尚未初始化，请先打开推荐列表再登录".to_owned(),
+                )]);
+            }
         };
-        let body = feed::password_login_request_body(phone, password, region_code);
+        let identity = feed::PendingIdentity {
+            uuid: guest.uuid.clone(),
+            did: guest.did.clone(),
+        };
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(timestamp) => timestamp,
+            Err(error) => {
+                return Ok(vec![ui::toast(format!("读取登录时间失败：{error:?}"))]);
+            }
+        };
+        let body =
+            feed::password_login_request_body(phone, password, region_code, &guest, timestamp);
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
                 Ok(session) => state.crypto = Some(session),
@@ -603,14 +621,8 @@ impl Plugin {
                 }
             }
         }
-        // AccountService.login is a normal Retrofit JSON call in Android, but the
-        // shared OkHttp interceptor wraps it in the native XCP envelope before
-        // sending it. Reuse the same AES session and guest mid as the feed requests.
-        let mid = state
-            .guest
-            .as_ref()
-            .map(|guest| guest.mid)
-            .unwrap_or_default();
+        // AccountService.login is transformed by the native OkHttp interceptor:
+        // app/device metadata is injected, then the JSON is wrapped in XCP/AES.
         Self::begin_encrypted_http(
             host,
             state,
@@ -618,7 +630,7 @@ impl Plugin {
             &format!("{}/account/login", feed::API_BASE),
             body,
             PendingKind::PasswordLogin { identity },
-            mid,
+            guest.mid,
         )
     }
 

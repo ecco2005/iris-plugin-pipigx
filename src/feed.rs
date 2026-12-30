@@ -240,15 +240,37 @@ pub fn parse_account_secret(raw: &str, identity: PendingIdentity) -> Result<Gues
     parse_account_response(&value, identity)
 }
 
-pub fn password_login_request_body(phone: &str, password: &str, region_code: u32) -> String {
+pub fn password_login_request_body(
+    phone: &str,
+    password: &str,
+    region_code: u32,
+    guest: &GuestIdentity,
+    timestamp: u64,
+) -> String {
+    // Android's shared XCP interceptor injects these app/device fields into every
+    // JSON POST before encryption. Mirror the same values already used by the
+    // working guest-registration and recommendation requests.
     json!({
         "phone": phone,
         "pw": crate::auth::password_digest_prefix(password),
         "region_code": region_code,
-        // ActivityLoginNew.y1() calls the native password-login API with
-        // loginfrom=this.mLoginFrom (defaults to "other") and loginto="wholepage".
         "loginfrom": "other",
-        "loginto": "wholepage"
+        "loginto": "wholepage",
+        "h_av": "5.99.425",
+        "h_pipi": "2.99.425",
+        "h_dt": 0,
+        "h_os": 35,
+        "h_app": "zuiyou_lite",
+        "h_model": "Pixel 6",
+        "youth_mode": 0,
+        "h_did": guest.did,
+        "h_nt": 1,
+        "h_m": guest.mid,
+        "h_ch": "none",
+        "h_ts": timestamp,
+        "token": guest.token,
+        "h_abi": "arm64",
+        "android_id": "0123456789abcdef"
     })
     .to_string()
 }
@@ -534,11 +556,20 @@ mod tests {
     }
 
     #[test]
-    fn password_login_payload_matches_android_field_names_and_digest() {
+    fn password_login_payload_matches_android_fields_digest_and_device_metadata() {
+        let guest = super::GuestIdentity {
+            uuid: "guest-uuid".into(),
+            did: "device-id".into(),
+            mid: 123456,
+            token: "guest-token".into(),
+            pw: String::new(),
+        };
         let body: serde_json::Value = serde_json::from_str(&super::password_login_request_body(
             "13800138000",
             "password",
             86,
+            &guest,
+            1_798_448_396_791,
         ))
         .unwrap();
         assert_eq!(body["phone"], "13800138000");
@@ -546,6 +577,21 @@ mod tests {
         assert_eq!(body["region_code"], 86);
         assert_eq!(body["loginfrom"], "other");
         assert_eq!(body["loginto"], "wholepage");
+        assert_eq!(body["h_av"], "5.99.425");
+        assert_eq!(body["h_pipi"], "2.99.425");
+        assert_eq!(body["h_dt"], 0);
+        assert_eq!(body["h_os"], 35);
+        assert_eq!(body["h_app"], "zuiyou_lite");
+        assert_eq!(body["h_model"], "Pixel 6");
+        assert_eq!(body["youth_mode"], 0);
+        assert_eq!(body["h_did"], "device-id");
+        assert_eq!(body["h_nt"], 1);
+        assert_eq!(body["h_m"], 123456);
+        assert_eq!(body["h_ch"], "none");
+        assert_eq!(body["h_ts"], 1_798_448_396_791u64);
+        assert_eq!(body["token"], "guest-token");
+        assert_eq!(body["h_abi"], "arm64");
+        assert_eq!(body["android_id"], "0123456789abcdef");
     }
 
     #[test]
