@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "iris-plugin-pipigx"
-version = "0.9.18"
+version = "0.9.19"
 dependencies = [
  "aes",
  "base64",
