@@ -133,7 +133,7 @@ async function main() {
 
   const init = callEvent({
     event: 'init', protocol: 2, abi: 2, api_version: '0.0.9', host_version: '0.0.67',
-    role: 'control', generation, capabilities: ['media_source', 'url_resolver', 'net_http'], snapshot: null,
+    role: 'control', generation, capabilities: ['media_source', 'url_resolver', 'net_http', 'ui_modal', 'notifications'], snapshot: null,
   }, 'Init');
   assert.equal(init.length, 0);
 
