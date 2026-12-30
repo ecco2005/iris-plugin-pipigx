@@ -75,14 +75,13 @@ jobs:
                 line=lines[j]
                 if redact.search(line): line=re.sub(r'"[^"]{8,}"','"<redacted>"',line)
                 print(f"{j+1}: {line[:420]}")
-          print("\\n===== NATIVE API FACTORY CLASSES (FULL SOURCE) =====")
+          print("\\n===== FULL NETWORK INTERCEPTORS / RETROFIT FACTORY =====")
           targeted=[
+            "cu/c.java",
             "yt/e.java",
             "e7/b.java",
-            "z6/d.java",
-            "cn/xiaochuankeji/zuiyouLite/api/account/AccountService.java",
-            "cn/xiaochuankeji/zuiyouLite/ui/login/ActivityLoginNew.java",
-            "cn/xiaochuankeji/zuiyouLite/ui/login/ActivityLoginProxy.java",
+            "ea/i.java",
+            "ea/a.java",
           ]
           for rel in targeted:
             p=root/rel
@@ -92,23 +91,17 @@ jobs:
               continue
             lines=p.read_text(errors="replace").splitlines()
             print(f"({len(lines)} lines)")
-            if rel=="z6/d.java":
-              for i,line in enumerate(lines):
-                if any(t in line for t in [
-                  "public final void D(", "public void D(", "public Observable",
-                  "accountApi", "f111", ".A(", ".D(", "login(",
-                ]):
-                  a=max(0,i-3); b=min(len(lines),i+45)
-                  print(f"--- lines {a+1}-{b} ---")
-                  for j in range(a,b): print(f"{j+1}: {lines[j][:500]}")
-            else:
-              for i,line in enumerate(lines):
-                if any(t in line.lower() for t in [
-                  "retrofit", "baseurl", "ippzone", "izuiyou", "okhttp",
-                  "interceptor", "addheader", "user-agent", "request-type",
-                  "accountservice", "key_login_from", "public ", "observable",
-                  "public void", "public final void", "login(",
-                ]):
-                  a=max(0,i-3); b=min(len(lines),i+10)
-                  for j in range(a,b): print(f"{j+1}: {lines[j][:500]}")
+            for i,line in enumerate(lines):
+              print(f"{i+1}: {line[:420]}")
+          print("\\n===== ACCOUNT SERVICE METHOD DISPATCH =====")
+          for rel in ["z6/d.java","h7/a.java","cn/xiaochuankeji/zuiyouLite/api/account/AccountService.java"]:
+            p=root/rel
+            print(f"\\n--- {rel} ---")
+            if not p.exists(): print("MISSING"); continue
+            lines=p.read_text(errors="replace").splitlines()
+            needles=[" D(", ".A(", "public Observable<UserAccountBasicJson> A", "login(", "AccountService", "f121896a", "h("]
+            for i,line in enumerate(lines):
+              if any(n in line for n in needles):
+                a=max(0,i-8); b=min(len(lines),i+22)
+                for j in range(a,b): print(f"{j+1}: {lines[j][:420]}")
           PY
