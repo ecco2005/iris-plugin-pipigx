@@ -460,7 +460,7 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, ACCOUNT_ENTRY_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID,
+        ACCOUNT_ACTION_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID,
         REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
         recommend_page_request, recommend_request_body,
     };
