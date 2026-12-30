@@ -1,4 +1,5 @@
 //! Pipi Gaoxiao share-link resolver and minimal media browser for Iris.
+mod auth;
 mod crypto;
 mod feed;
 mod parser;
@@ -11,14 +12,17 @@ use iris_plugin_sdk::{
         v2::{
             ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
             source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
-            task::Task,
+            task::{CredentialBucket, Task},
             task_result::{HttpResult, ReadResult},
         },
     },
     client::{Host, completed},
-    serde_json::Value,
+    serde_json::{Value, json},
     source::{StreamBuilder, source_error},
 };
+use iris_plugin_sdk::ui::{self, ModalBuilder};
+
+const ACCOUNT_MODAL_ID: &str = "pipigx.account";
 
 const SOURCE_ID: &str = "share";
 const SHARE_API_URL: &str = "https://h5.pipigx.com/ppapi/share/fetch_content";
@@ -44,12 +48,22 @@ struct WindowState {
     /// Upstream cursor to use when the source is reopened at its root.
     feed_cursor: Option<String>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
+    account_loaded: bool,
+    account_logged_in: bool,
+    secret_pending: BTreeMap<Id, SecretContinuation>,
 }
 
 fn reset_recommendation_session(state: &mut WindowState) {
     state.feed_session_id = None;
     state.feed_cursor = None;
     state.feed_media.clear();
+}
+
+struct SecretContinuation {
+    identity: feed::PendingIdentity,
+    direction: String,
+    next_cursor: String,
+    folder_id: Option<String>,
 }
 
 struct PendingRequest {
@@ -80,6 +94,9 @@ enum PendingKind {
         referer: String,
         post_id: String,
         mid: Option<String>,
+    },
+    PasswordLogin {
+        identity: feed::PendingIdentity,
     },
 }
 
@@ -125,6 +142,8 @@ impl Plugin {
                 let state = self.windows.entry(window).or_default();
                 if state.generation != generation {
                     state.pending.clear();
+                    state.secret_pending.clear();
+                    state.account_loaded = false;
                     state.generation = generation;
                 }
                 match *body {
@@ -140,6 +159,35 @@ impl Plugin {
                         Ok(vec![HostCommand::RefreshSource {
                             source_id: feed::SOURCE_ID.to_owned(),
                         }])
+                    }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        ..
+                    } if source_id == feed::SOURCE_ID && action_id == feed::ACCOUNT_ACTION_ID => {
+                        Ok(vec![Self::account_modal(state)])
+                    }
+                    HostEvent::ModalSubmit { id, values, action } if id == ACCOUNT_MODAL_ID => {
+                        match action.as_deref() {
+                            Some("logout") => Self::logout_account(host, state),
+                            None => {
+                                let phone = values.get("phone").map(String::as_str).unwrap_or("").trim();
+                                let password = values.get("password").map(String::as_str).unwrap_or("");
+                                let region = values.get("region_code").map(String::as_str).unwrap_or("86");
+                                let region_code = match region.parse::<u32>() {
+                                    Ok(code) if code > 0 && code <= 999 => code,
+                                    _ => return Ok(vec![ui::toast("国家/地区区号无效")]),
+                                };
+                                if phone.is_empty() || !phone.bytes().all(|b| b.is_ascii_digit()) {
+                                    return Ok(vec![ui::toast("请输入有效的手机号")]);
+                                }
+                                if password.is_empty() {
+                                    return Ok(vec![ui::toast("请输入皮皮搞笑账号密码")]);
+                                }
+                                Self::begin_password_login(host, state, phone, password, region_code)
+                            }
+                            Some(_) => Ok(vec![ui::toast("不支持这个账号操作")]),
+                        }
                     }
                     HostEvent::SourceBrowse {
                         request_id,
@@ -417,6 +465,44 @@ impl Plugin {
                 }
             }
         }
+        if state.guest.is_none() && !state.account_loaded {
+            state.account_loaded = true;
+            let identity = match feed::random_uuid_and_did(host) {
+                Ok(identity) => identity,
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("创建皮皮搞笑身份失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
+            };
+            let operation_id = match host.submit(&Task::SecretRead {
+                bucket: CredentialBucket::Plugin,
+                key: "pipigx-account".into(),
+            }) {
+                Ok(operation_id) => operation_id,
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("读取已保存的皮皮账号失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
+            };
+            state.secret_pending.insert(
+                operation_id,
+                SecretContinuation {
+                    identity,
+                    direction: direction.to_owned(),
+                    next_cursor,
+                    folder_id,
+                },
+            );
+            return Ok(Vec::new());
+        }
         if state.guest.is_none() {
             let identity = match feed::random_uuid_and_did(host) {
                 Ok(identity) => identity,
@@ -429,34 +515,163 @@ impl Plugin {
                     )]);
                 }
             };
-            let timestamp = match feed::timestamp_ms(host) {
-                Ok(timestamp) => timestamp,
-                Err(error) => {
-                    return Ok(vec![source_error(
-                        request_id,
-                        format!("读取 Iris 系统时间失败：{error:?}"),
-                        SourceErrorKind::Network,
-                        None,
-                    )]);
-                }
-            };
-            let body = feed::guest_request_body(&identity, timestamp);
-            return Self::begin_encrypted_http(
-                host,
-                state,
-                request_id,
-                &format!("{}/account/register_guest", feed::API_BASE),
-                body,
-                PendingKind::GuestRegister {
-                    identity,
-                    direction: direction.to_owned(),
-                    next_cursor,
-                    folder_id,
-                },
-                0,
-            );
+            return Self::begin_guest_register(host, state, request_id, identity, direction, next_cursor, folder_id);
         }
         Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id)
+    }
+
+    fn begin_guest_register<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        identity: feed::PendingIdentity,
+        direction: &str,
+        next_cursor: String,
+        folder_id: Option<String>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(timestamp) => timestamp,
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取 Iris 系统时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
+        };
+        let body = feed::guest_request_body(&identity, timestamp);
+        Self::begin_encrypted_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/account/register_guest", feed::API_BASE),
+            body,
+            PendingKind::GuestRegister {
+                identity,
+                direction: direction.to_owned(),
+                next_cursor,
+                folder_id,
+            },
+            0,
+        )
+    }
+
+    fn begin_password_login<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        phone: &str,
+        password: &str,
+        region_code: u32,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let identity = match feed::random_uuid_and_did(host) {
+            Ok(identity) => identity,
+            Err(error) => return Ok(vec![ui::toast(format!("创建登录会话失败：{error:?}"))]),
+        };
+        let body = feed::password_login_request_body(phone, password, region_code);
+        Self::begin_http(
+            host,
+            state,
+            Id(0),
+            &format!("{}/account/login", feed::API_BASE),
+            "https://h5.ippzone.com".into(),
+            "https://h5.ippzone.com/".into(),
+            body,
+            PendingKind::PasswordLogin { identity },
+        )
+    }
+
+    fn account_modal(state: &WindowState) -> HostCommand {
+        let mut modal = ModalBuilder::new(ACCOUNT_MODAL_ID, "皮皮搞笑账号")
+            .subtitle(if state.account_logged_in {
+                "当前已登录。填写另一个手机号可切换账号；也可以退出登录。密码只在本次请求中使用。"
+            } else {
+                "使用皮皮搞笑手机号和密码登录，启用账号个性化推荐。密码不会保存到插件配置中。"
+            })
+            .input("phone", "手机号", "", "输入绑定皮皮搞笑的手机号")
+            .secret_input("password", "登录密码", "输入皮皮搞笑账号密码")
+            .select_pairs(
+                "region_code",
+                Some("国家/地区区号".to_owned()),
+                "86",
+                [
+                    ("86", "中国大陆 +86"),
+                    ("65", "新加坡 +65"),
+                    ("1", "美国/加拿大 +1"),
+                    ("852", "中国香港 +852"),
+                    ("886", "中国台湾 +886"),
+                ],
+                None,
+            )
+            .submit_label("登录");
+        if state.account_logged_in {
+            let mid = state.guest.as_ref().map(|g| g.mid).unwrap_or_default();
+            modal = modal
+                .status(format!("账号已登录 · ID {mid}"), None)
+                .secondary_action("logout", "退出登录");
+        }
+        modal.into_command()
+    }
+
+    fn logout_account<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        state.guest = None;
+        state.account_logged_in = false;
+        state.account_loaded = true;
+        reset_recommendation_session(state);
+        let saved = host.submit(&Task::SecretWrite {
+            bucket: CredentialBucket::Plugin,
+            key: "pipigx-account".into(),
+            value: None,
+        });
+        let mut commands = vec![
+            ui::close_modal(Some(ACCOUNT_MODAL_ID.to_owned())),
+            ui::toast("已退出皮皮搞笑账号，改用游客推荐"),
+            HostCommand::RefreshSource {
+                source_id: feed::SOURCE_ID.to_owned(),
+            },
+        ];
+        if let Err(error) = saved {
+            commands.push(ui::toast(format!("本次已退出，但清除保存令牌失败：{error:?}")));
+        }
+        Ok(commands)
+    }
+
+    fn complete_secret_read<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        result: Value,
+        pending: SecretContinuation,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let saved = completed::<Value>(result)
+            .ok()
+            .and_then(|value| value.get("store_value").and_then(Value::as_str).map(str::to_owned));
+        if let Some(raw) = saved {
+            if let Ok(account) = feed::parse_account_secret(&raw, pending.identity.clone()) {
+                state.guest = Some(account);
+                state.account_logged_in = true;
+                return Self::begin_recommend_feed(
+                    host,
+                    state,
+                    Id(0),
+                    &pending.direction,
+                    pending.next_cursor,
+                    pending.folder_id,
+                );
+            }
+        }
+        state.account_logged_in = false;
+        Self::begin_guest_register(
+            host,
+            state,
+            Id(0),
+            pending.identity,
+            &pending.direction,
+            pending.next_cursor,
+            pending.folder_id,
+        )
     }
 
     fn begin_recommend_feed<H: Host>(
@@ -690,6 +905,9 @@ impl Plugin {
         operation_id: Id,
         result: Value,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if let Some(secret_pending) = state.secret_pending.remove(&operation_id) {
+            return Self::complete_secret_read(host, state, result, secret_pending);
+        }
         let Some(mut pending) = state.pending.remove(&operation_id) else {
             return Ok(Vec::new());
         };
@@ -705,12 +923,7 @@ impl Plugin {
                     pending.response_headers = headers;
                     if !(200..300).contains(&status) {
                         host.close(stream_handle);
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            format!("皮皮搞笑接口返回 HTTP {status}"),
-                            SourceErrorKind::Network,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, format!("皮皮搞笑接口返回 HTTP {status}"), SourceErrorKind::Network)]);
                     }
                     match host.submit(&Task::HttpRead {
                         handle: stream_handle,
@@ -723,30 +936,15 @@ impl Plugin {
                         }
                         Err(error) => {
                             host.close(stream_handle);
-                            Ok(vec![source_error(
-                                pending.request_id,
-                                format!("启动皮皮搞笑响应读取失败：{error:?}"),
-                                SourceErrorKind::Network,
-                                None,
-                            )])
+                            Ok(vec![pending_error(&pending, format!("启动皮皮搞笑响应读取失败：{error:?}"), SourceErrorKind::Network)])
                         }
                     }
                 }
                 Ok(HttpResult::Upload { stream_handle, .. }) => {
                     host.close(stream_handle);
-                    Ok(vec![source_error(
-                        pending.request_id,
-                        "皮皮搞笑接口没有返回响应",
-                        SourceErrorKind::Network,
-                        None,
-                    )])
+                    Ok(vec![pending_error(&pending, "皮皮搞笑接口没有返回响应", SourceErrorKind::Network)])
                 }
-                Err(error) => Ok(vec![source_error(
-                    pending.request_id,
-                    format!("读取皮皮搞笑接口响应失败：{error}"),
-                    SourceErrorKind::Network,
-                    None,
-                )]),
+                Err(error) => Ok(vec![pending_error(&pending, format!("读取皮皮搞笑接口响应失败：{error}"), SourceErrorKind::Network)]),
             }
         } else {
             match completed::<ReadResult>(result) {
@@ -757,24 +955,14 @@ impl Plugin {
                             if let Some(stream) = pending.stream.take() {
                                 host.close(stream);
                             }
-                            return Ok(vec![source_error(
-                                pending.request_id,
-                                format!("读取皮皮搞笑响应数据失败：{error:?}"),
-                                SourceErrorKind::Network,
-                                None,
-                            )]);
+                            return Ok(vec![pending_error(&pending, format!("读取皮皮搞笑响应数据失败：{error:?}"), SourceErrorKind::Network)]);
                         }
                     };
                     if pending.body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
                         if let Some(stream) = pending.stream.take() {
                             host.close(stream);
                         }
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            "皮皮搞笑返回内容过大，已停止读取",
-                            SourceErrorKind::Network,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, "皮皮搞笑返回内容过大，已停止读取", SourceErrorKind::Network)]);
                     }
                     pending.body.extend_from_slice(&chunk);
                     if read.eof {
@@ -794,12 +982,7 @@ impl Plugin {
                         }
                         Err(error) => {
                             host.close(stream);
-                            Ok(vec![source_error(
-                                pending.request_id,
-                                format!("继续读取皮皮搞笑响应失败：{error:?}"),
-                                SourceErrorKind::Network,
-                                None,
-                            )])
+                            Ok(vec![pending_error(&pending, format!("继续读取皮皮搞笑响应失败：{error:?}"), SourceErrorKind::Network)])
                         }
                     }
                 }
@@ -807,12 +990,7 @@ impl Plugin {
                     if let Some(stream) = pending.stream.take() {
                         host.close(stream);
                     }
-                    Ok(vec![source_error(
-                        pending.request_id,
-                        format!("读取帖子数据失败：{error}"),
-                        SourceErrorKind::Network,
-                        None,
-                    )])
+                    Ok(vec![pending_error(&pending, format!("读取帖子数据失败：{error}"), SourceErrorKind::Network)])
                 }
             }
         }
@@ -842,12 +1020,7 @@ impl Plugin {
             {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    return Ok(vec![source_error(
-                        pending.request_id,
-                        format!("解密皮皮搞笑响应失败：{error}"),
-                        SourceErrorKind::Network,
-                        None,
-                    )]);
+                    return Ok(vec![pending_error(&pending, format!("解密皮皮搞笑响应失败：{error}"), SourceErrorKind::Network)]);
                 }
             }
         } else {
@@ -857,12 +1030,7 @@ impl Plugin {
         let value: Value = match iris_plugin_sdk::serde_json::from_slice(&response_bytes) {
             Ok(value) => value,
             Err(_) => {
-                return Ok(vec![source_error(
-                    pending.request_id,
-                    "皮皮搞笑返回了无法识别的数据",
-                    SourceErrorKind::Network,
-                    None,
-                )]);
+                return Ok(vec![pending_error(&pending, "皮皮搞笑返回了无法识别的数据", SourceErrorKind::Network)]);
             }
         };
 
@@ -876,15 +1044,12 @@ impl Plugin {
                 let guest = match feed::parse_guest_response(&value, identity) {
                     Ok(guest) => guest,
                     Err(message) => {
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            message,
-                            SourceErrorKind::Network,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, message, SourceErrorKind::Network)]);
                     }
                 };
                 state.guest = Some(guest);
+                state.account_logged_in = false;
+                state.account_loaded = true;
                 Self::begin_recommend_feed(
                     host,
                     state,
@@ -894,6 +1059,35 @@ impl Plugin {
                     folder_id,
                 )
             }
+            PendingKind::PasswordLogin { identity } => {
+                let account = match feed::parse_account_response(&value, identity) {
+                    Ok(account) => account,
+                    Err(message) => {
+                        return Ok(vec![ui::toast(message)]);
+                    }
+                };
+                state.guest = Some(account.clone());
+                state.account_logged_in = true;
+                state.account_loaded = true;
+                reset_recommendation_session(state);
+                let saved_value = json!({"mid": account.mid, "token": account.token}).to_string();
+                let save_result = host.submit(&Task::SecretWrite {
+                    bucket: CredentialBucket::Plugin,
+                    key: "pipigx-account".into(),
+                    value: Some(saved_value),
+                });
+                let mut commands = vec![
+                    ui::close_modal(Some(ACCOUNT_MODAL_ID.to_owned())),
+                    ui::toast(format!("皮皮搞笑登录成功 · 账号 ID {}", account.mid)),
+                    HostCommand::RefreshSource {
+                        source_id: feed::SOURCE_ID.to_owned(),
+                    },
+                ];
+                if let Err(error) = save_result {
+                    commands.push(ui::toast(format!("登录成功，但保存令牌失败：{error:?}")));
+                }
+                Ok(commands)
+            }
             PendingKind::RecommendFeed {
                 next_cursor,
                 folder_id,
@@ -901,18 +1095,18 @@ impl Plugin {
                 let posts = match parser::parse_recommend_response(&value) {
                     Ok(posts) => posts,
                     Err(message) => {
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            message,
-                            SourceErrorKind::NotFound,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, message, SourceErrorKind::NotFound)]);
                     }
                 };
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
-                let (page, cached) = feed::build_feed_page(posts, next_cursor, folder_id);
+                let (page, cached) = feed::build_feed_page(
+                    posts,
+                    next_cursor,
+                    folder_id,
+                    state.account_logged_in,
+                );
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
                 }
@@ -936,21 +1130,11 @@ impl Plugin {
                 let post = match parser::parse_share_response(&value, &post_id) {
                     Ok(post) => post,
                     Err(message) => {
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            message,
-                            SourceErrorKind::NotFound,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, message, SourceErrorKind::NotFound)]);
                     }
                 };
                 let Some(item) = select_media(&post, media_id.as_deref()) else {
-                    return Ok(vec![source_error(
-                        pending.request_id,
-                        "帖子中没有可用的视频或图片",
-                        SourceErrorKind::NotFound,
-                        None,
-                    )]);
+                    return Ok(vec![pending_error(&pending, "帖子中没有可用的视频或图片", SourceErrorKind::NotFound)]);
                 };
                 let kind = match item.kind {
                     parser::MediaKind::Video => SourceEntryKind::Video,
@@ -995,12 +1179,7 @@ impl Plugin {
                 let post = match parser::parse_share_response(&value, &post_id) {
                     Ok(post) => post,
                     Err(message) => {
-                        return Ok(vec![source_error(
-                            pending.request_id,
-                            message,
-                            SourceErrorKind::NotFound,
-                            None,
-                        )]);
+                        return Ok(vec![pending_error(&pending, message, SourceErrorKind::NotFound)]);
                     }
                 };
                 let page = build_share_page(&post, &post_id, mid.as_deref(), &referer);
@@ -1030,6 +1209,19 @@ fn recommendation_page_request(
         .filter(|value| !value.is_empty())
         .or(state.feed_cursor.as_deref());
     feed::recommend_page_request(cursor)
+}
+
+fn pending_error(
+    pending: &PendingRequest,
+    message: impl Into<String>,
+    kind: SourceErrorKind,
+) -> HostCommand {
+    let message = message.into();
+    if matches!(&pending.kind, PendingKind::PasswordLogin { .. }) {
+        ui::toast(message)
+    } else {
+        source_error(pending.request_id, message, kind, None)
+    }
 }
 
 fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
