@@ -1,9 +1,9 @@
 {
   "id": "community.pipigx",
   "name": "皮皮搞笑",
-  "version": "0.9.16",
+  "version": "0.9.17",
   "author": "ecco2005",
-  "description": "皮皮搞笑推荐流和分享链接播放插件：重新打开 Iris 浏览侧栏时刷新推荐内容，并交给 Iris 原生播放器。",
+  "description": "皮皮搞笑推荐流、分享播放和手机号密码账号登录插件；账号令牌保存在 Iris 系统凭据库。",
   "protocol": 2,
   "abi": 2,
   "api_version": "0.1.8",
