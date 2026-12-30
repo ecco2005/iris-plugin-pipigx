@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 --max-time 600 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 600 \
             'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
             --output /tmp/pipigx.apk
           file /tmp/pipigx.apk
@@ -43,50 +43,59 @@ jobs:
           mkdir -p /tmp/jadx
           unzip -q /tmp/jadx.zip -d /tmp/jadx
 
-      - name: Decompile and report login/API symbols without publishing the APK
+      - name: Decompile and report login/API endpoint strings
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/jadx/bin/jadx --threads-count 4 --no-res --show-bad-code \
-            --output-dir /tmp/pipigx-src /tmp/pipigx.apk >/tmp/jadx.log 2>&1 || {
-              tail -80 /tmp/jadx.log
-              exit 1
-            }
+          jadx_exit=0
+          /tmp/jadx/bin/jadx --threads-count 8 --no-res --show-bad-code \
+            --output-dir /tmp/pipigx-src /tmp/pipigx.apk >/tmp/jadx.log 2>&1 || jadx_exit=$?
+          echo "JADX exit code: $jadx_exit (partial decompilation is still scanned)"
+          tail -20 /tmp/jadx.log || true
           python3 - <<'PY'
           from pathlib import Path
           import re
           root = Path("/tmp/pipigx-src")
           files = list(root.rglob("*.java"))
-          print(f"Decompiled Java files: {len(files)}")
-          pats = re.compile(
-              r"(?i)(ippzone|pipigx|zuiyou_lite|account/(login|register|verify)|"
-              r"/(login|logout|register|sms|captcha|oauth|authorize|token)([/_?]|$)|"
-              r"qqlogin|wechat|wxlogin|smscode|sendcode|verifycode|register_guest|"
-              r"recommend|session_id)"
-          )
-          redact = re.compile(
-              r"""(?i)((?:app[_-]?key|client[_-]?secret|private[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd)\s*[:=]\s*)(["'][^"']{3,}["']|[^,;\s]{8,})"""
-          )
-          shown = 0
+          print(f"Decompiled Java files available: {len(files)}")
+          path_pat = re.compile(r"(?i)(login|auth|account|sms|captcha|qq|wechat|register|recommend)")
+          text_pat = re.compile(r"(?i)(ippzone|pipigx|zuiyou_lite|/account/|/login|/register|/sms|/captcha|/oauth|/authorize|/verify|/recommend|sendcode|verifycode|register_guest|session_id)")
+          secret_pat = re.compile(r"(?i)(app[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token)")
+          string_pat = re.compile(r"""["']([^"']{4,300})["']""")
+          printed = set()
+          count = 0
           for path in files:
+              rel = str(path.relative_to(root))
+              if path_pat.search(path.name):
+                  print(f"CLASS {rel}")
               try:
                   lines = path.read_text(errors="replace").splitlines()
               except Exception:
                   continue
-              hits = []
               for n, line in enumerate(lines, 1):
-                  if pats.search(line):
-                      safe = redact.sub(r"\1<redacted>", line.strip())
-                      hits.append((n, safe[:320]))
-              if hits:
-                  print(f"\n### {path.relative_to(root)}")
-                  for n, line in hits[:16]:
-                      print(f"{n}: {line}")
-                      shown += 1
-                      if shown >= 240:
-                          break
-              if shown >= 240:
+                  if not text_pat.search(line):
+                      continue
+                  values = string_pat.findall(line)
+                  candidates = [v.strip() for v in values if text_pat.search(v) and not secret_pat.search(v)]
+                  if candidates:
+                      for value in candidates:
+                          key = (rel, value)
+                          if key in printed:
+                              continue
+                          printed.add(key)
+                          print(f"{rel}:{n}: {value[:220]}")
+                          count += 1
+                          if count >= 300:
+                              break
+                  elif path_pat.search(path.name):
+                      scrubbed = string_pat.sub('"[literal]"', line.strip())
+                      if scrubbed and not secret_pat.search(scrubbed):
+                          print(f"{rel}:{n}: {scrubbed[:220]}")
+                          count += 1
+                          if count >= 300:
+                              break
+              if count >= 300:
                   break
-          if shown == 0:
-              print("No matching authentication/API symbols were found in the first pass.")
+          if count == 0:
+              print("No relevant Java string literals extracted; raw DEX scan is the fallback.")
           PY
