@@ -183,14 +183,20 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 3);
-  assert.equal(page.entries[0].id, '__refresh_recommendations__');
-  assert.equal(page.entries[0].kind, 'folder');
-  assert.match(page.entries[0].name, /刷新推荐/);
-  assert.equal(page.entries[1].kind, 'video');
-  assert.equal(page.entries[2].kind, 'photo');
+  assert.equal(page.entries.length, 2);
+  assert.equal(page.entries[0].kind, 'video');
+  assert.deepEqual(page.entries[0].actions, [{
+    id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh',
+  }]);
+  assert.equal(page.entries[1].kind, 'photo');
   assert.equal(page.next_page, 'down:1');
-  console.log('PASS: Wasm init -> guest registration -> recommendation -> video/photo SourcePage');
+
+  const refreshCommands = callEvent(windowEvent({
+    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
+    entry_id: page.entries[0].id, action_id: 'refresh_recommendations',
+  }), 'RefreshButtonClick');
+  assert.deepEqual(refreshCommands, [{ command: 'refresh_source', source_id: 'recommend' }]);
+  console.log('PASS: Wasm recommendation rows expose a clickable refresh action and dispatch RefreshSource');
 }
 
 main().catch(error => {
