@@ -1325,7 +1325,12 @@ mod tests {
                     && page.entries[2].kind == SourceEntryKind::Photo)));
 
         let window_id = Id(window);
-        let previous_session = plugin.windows.get(&window_id).unwrap().feed_session_id.clone();
+        let previous_session = plugin
+            .windows
+            .get(&window_id)
+            .unwrap()
+            .feed_session_id
+            .clone();
         assert!(previous_session.is_some());
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
