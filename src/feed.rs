@@ -361,10 +361,12 @@ pub fn build_feed_page(
         filters: Vec::new(),
         breadcrumbs: folder_id
             .as_ref()
-            .map(|_| vec![BreadcrumbItem {
-                folder_id: None,
-                label: "皮皮搞笑 · 推荐".to_owned(),
-            }])
+            .map(|_| {
+                vec![BreadcrumbItem {
+                    folder_id: None,
+                    label: "皮皮搞笑 · 推荐".to_owned(),
+                }]
+            })
             .unwrap_or_default(),
     };
     (page, cached)
@@ -552,7 +554,11 @@ mod tests {
             }],
         };
         let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
-        let entry = page.entries.iter().find(|entry| entry.id.starts_with("feed:")).unwrap();
+        let entry = page
+            .entries
+            .iter()
+            .find(|entry| entry.id.starts_with("feed:"))
+            .unwrap();
         assert!(entry.description.as_ref().unwrap().len() <= 512);
         assert!(!entry.description.as_ref().unwrap().contains('\u{202e}'));
         assert_eq!(entry.subtitle.as_deref(), Some("作者"));
@@ -588,7 +594,10 @@ mod tests {
         };
         let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
         assert_eq!(
-            page.entries.iter().filter(|entry| entry.id.starts_with("feed:")).count(),
+            page.entries
+                .iter()
+                .filter(|entry| entry.id.starts_with("feed:"))
+                .count(),
             1
         );
         assert_eq!(cached.len(), 1);
