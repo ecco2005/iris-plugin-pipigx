@@ -1418,8 +1418,7 @@ mod tests {
         state.feed_session_id = Some("stable-session".to_owned());
         state.feed_cursor = Some("down:2".to_owned());
 
-        let (direction, next_cursor) =
-            super::recommendation_page_request(&state, None).unwrap();
+        let (direction, next_cursor) = super::recommendation_page_request(&state, None).unwrap();
 
         assert_eq!(direction, "down");
         assert_eq!(next_cursor, "down:3");
@@ -1442,8 +1441,7 @@ mod tests {
     fn first_root_browse_still_starts_at_the_upstream_first_page() {
         let state = super::WindowState::default();
 
-        let (direction, next_cursor) =
-            super::recommendation_page_request(&state, None).unwrap();
+        let (direction, next_cursor) = super::recommendation_page_request(&state, None).unwrap();
 
         assert_eq!(direction, "up");
         assert_eq!(next_cursor, "down:1");
