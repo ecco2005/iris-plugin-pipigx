@@ -150,16 +150,14 @@ impl Plugin {
                                 reset_recommendation_session(state);
                             }
                             match recommendation_page_request(state, page.as_deref()) {
-                                Ok((direction, next_cursor)) => {
-                                    Self::begin_feed_browse(
-                                        host,
-                                        state,
-                                        request_id,
-                                        direction,
-                                        next_cursor,
-                                        folder_id,
-                                    )
-                                }
+                                Ok((direction, next_cursor)) => Self::begin_feed_browse(
+                                    host,
+                                    state,
+                                    request_id,
+                                    direction,
+                                    next_cursor,
+                                    folder_id,
+                                ),
                                 Err(message) => Ok(vec![source_error(
                                     request_id,
                                     message,
@@ -1544,7 +1542,10 @@ mod tests {
         // Reopening the root is a fresh visit, not a continuation of the old cursor.
         assert!(super::should_reset_recommendation_session(None, None));
         assert!(super::should_reset_recommendation_session(None, Some("")));
-        assert!(!super::should_reset_recommendation_session(None, Some("down:2")));
+        assert!(!super::should_reset_recommendation_session(
+            None,
+            Some("down:2")
+        ));
         assert!(super::should_reset_recommendation_session(
             Some(crate::feed::REFRESH_FOLDER_ID),
             None
