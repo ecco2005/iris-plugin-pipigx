@@ -1,0 +1,62 @@
+name: Temporary Pipi APK endpoint string scan
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/inspect-pipigx-strings.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Download previously supplied APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --connect-timeout 15 --max-time 300 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
+            --output /tmp/pipigx.apk
+          unzip -tq /tmp/pipigx.apk
+          echo "APK verified."
+
+      - name: Extract API/authentication strings from DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dex
+          unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex$' > /tmp/dex/list.txt
+          echo "DEX files:"
+          cat /tmp/dex/list.txt
+          while IFS= read -r name; do
+            unzip -p /tmp/pipigx.apk "$name" | strings -n 5 >> /tmp/dex/all-strings.txt
+          done < /tmp/dex/list.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          data = Path("/tmp/dex/all-strings.txt").read_text(errors="replace").splitlines()
+          pat = re.compile(r"(?i)(ippzone|pipigx|zuiyou_lite|/ppapi|/account|/login|/register|/sms|/captcha|/oauth|/authorize|/verify|/token|recommend|sendcode|verifycode|third.?party|wechat|wxlogin|qqlogin)")
+          seen = set()
+          secret = re.compile(r"(?i)(app[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token)")
+          n = 0
+          for value in data:
+              value = value.strip()
+              if len(value) < 5 or len(value) > 500 or not pat.search(value):
+                  continue
+              if secret.search(value):
+                  value = re.sub(r"(?i)(app[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|access[_-]?token|refresh[_-]?token)(.{0,20})", r"\\1\\2=<redacted>", value)
+              if value in seen:
+                  continue
+              seen.add(value)
+              print(value[:500])
+              n += 1
+              if n >= 500:
+                  break
+          print(f"Matched {n} unique DEX strings.")
+          PY
