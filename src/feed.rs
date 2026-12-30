@@ -245,8 +245,10 @@ pub fn password_login_request_body(phone: &str, password: &str, region_code: u32
         "phone": phone,
         "pw": crate::auth::password_digest_prefix(password),
         "region_code": region_code,
+        // ActivityLoginNew.y1() calls the native password-login API with
+        // loginfrom=this.mLoginFrom (defaults to "other") and loginto="wholepage".
         "loginfrom": "other",
-        "loginto": "other"
+        "loginto": "wholepage"
     })
     .to_string()
 }
@@ -543,7 +545,7 @@ mod tests {
         assert_eq!(body["pw"], "5f4dcc3b5aa765d6");
         assert_eq!(body["region_code"], 86);
         assert_eq!(body["loginfrom"], "other");
-        assert_eq!(body["loginto"], "other");
+        assert_eq!(body["loginto"], "wholepage");
     }
 
     #[test]
