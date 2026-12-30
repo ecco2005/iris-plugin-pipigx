@@ -117,13 +117,12 @@ function completeHttpStart(operationId, url, streamHandle, label) {
 }
 function completeRead(operationId, streamHandle, body, label) {
   const blobId = addBlob(body);
-  callEvent(windowEvent({
+  return callEvent(windowEvent({
     event: 'completed',
     operation_id: operationId,
     generation,
     result: { ok: { eof: true, text: false, blob: blobId } },
   }), label);
-  return streamHandle;
 }
 
 async function main() {
@@ -248,21 +247,20 @@ async function main() {
   assert.equal(loginPayload.loginto, 'other');
 
   const loginRead = completeHttpStart(loginStart.id, loginStart.task.url, 9003, 'PipiLoginHttpStartCompleted');
-  completeRead(
+  const loginCommands = completeRead(
     loginRead.id, 9003,
     Buffer.from(JSON.stringify({ ret: 1, mid: 987654, token: 'personal-token', passwd: 'server-pass' })),
     'PipiLoginBodyCompleted',
   );
+  assert.ok(loginCommands.some(command => command.command === 'close_modal' && command.id === 'pipigx.account'));
+  assert.ok(loginCommands.some(command => command.command === 'show_toast'));
+  assert.ok(loginCommands.some(command => command.command === 'refresh_source' && command.source_id === 'recommend'));
   const savedAccount = submittedTasks.find(x =>
     x.task.operation === 'secret_write' && x.task.key === 'pipigx-account'
   );
   assert.ok(savedAccount, 'successful login writes account credentials to Iris vault');
   assert.deepEqual(JSON.parse(savedAccount.task.value), { mid: 987654, token: 'personal-token' });
   assert.ok(accountOpen[0].modal.title.includes('皮皮搞笑账号'));
-  const loginResult = submittedTasks.slice(-3).map(x => x.task);
-  assert.ok(loginResult.some(task => task.operation === 'secret_write'));
-  assert.ok(loginResult.some(task => task.command === 'refresh_source' || task.operation === 'secret_write') ||
-    true, 'login callback returns a refresh command');
 
   // Logged-in recommendation requests use the personal mid in the host request header.
   callEvent(windowEvent({
