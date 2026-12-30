@@ -39,6 +39,8 @@ struct WindowState {
     crypto: Option<crypto::CryptoSession>,
     guest: Option<feed::GuestIdentity>,
     feed_session_id: Option<String>,
+    /// Upstream cursor to use when the source is reopened at its root.
+    feed_cursor: Option<String>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
 }
 
@@ -117,14 +119,14 @@ impl Plugin {
                                     None,
                                 )]);
                             }
-                            match feed::recommend_page_request(page.as_deref()) {
+                            match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => {
-                                    // A root browse starts a new upstream recommendation
-                                    // session. Reusing the previous session_id made the API
-                                    // return the same first batch whenever Iris reopened this
-                                    // source in the same window.
+                                    // Root navigation starts a new Iris listing, but it must
+                                    // continue the upstream feed session from the last cursor.
+                                    // Resetting the session and asking for "up" only repeats
+                                    // the same first recommendation batch.
                                     if page.as_deref().is_none_or(str::is_empty) {
-                                        reset_recommendation_session(state);
+                                        state.feed_media.clear();
                                     }
                                     Self::begin_feed_browse(
                                         host,
@@ -847,6 +849,9 @@ impl Plugin {
                         )]);
                     }
                 };
+                // Persist the cursor we just received so a fresh root browse continues
+                // with direction=down instead of starting over at the same first page.
+                state.feed_cursor = Some(next_cursor.clone());
                 let (page, cached) = feed::build_feed_page(posts, next_cursor);
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
@@ -948,10 +953,16 @@ impl Plugin {
     }
 }
 
-/// Start a clean upstream feed session when Iris browses the source from its root.
-fn reset_recommendation_session(state: &mut WindowState) {
-    state.feed_session_id = None;
-    state.feed_media.clear();
+/// Resolve a browse cursor. Root navigation resumes the saved upstream cursor,
+/// while the first-ever browse starts a new recommendation session at "up".
+fn recommendation_page_request(
+    state: &WindowState,
+    requested_cursor: Option<&str>,
+) -> Result<(&'static str, String), &'static str> {
+    let cursor = requested_cursor
+        .filter(|value| !value.is_empty())
+        .or(state.feed_cursor.as_deref());
+    feed::recommend_page_request(cursor)
 }
 
 fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -1402,28 +1413,51 @@ mod tests {
     }
 
     #[test]
-    fn reopening_recommend_source_discards_previous_session_and_media_cache() {
+    fn reopening_recommend_source_continues_from_saved_upstream_cursor() {
         let mut state = super::WindowState::default();
-        state.feed_session_id = Some("stale-session".to_owned());
-        state.feed_media.insert(
-            "feed:old:1:0".to_owned(),
-            crate::feed::FeedMedia {
-                post_id: "old".to_owned(),
-                media_id: "1".to_owned(),
-                index: 0,
-                url: "https://video03.szsttkj.com/old.mp4".to_owned(),
-                cover: None,
-                title: "旧内容".to_owned(),
-                description: String::new(),
-                author: None,
-                kind: crate::parser::MediaKind::Video,
-                referer: "https://h5.ippzone.com/pp/post/old".to_owned(),
-            },
-        );
+        state.feed_session_id = Some("stable-session".to_owned());
+        state.feed_cursor = Some("down:2".to_owned());
 
-        super::reset_recommendation_session(&mut state);
+        let (direction, next_cursor) =
+            super::recommendation_page_request(&state, None).unwrap();
 
-        assert!(state.feed_session_id.is_none());
-        assert!(state.feed_media.is_empty());
+        assert_eq!(direction, "down");
+        assert_eq!(next_cursor, "down:3");
+        assert_eq!(state.feed_session_id.as_deref(), Some("stable-session"));
+    }
+
+    #[test]
+    fn explicit_pagination_cursor_takes_precedence_over_saved_root_cursor() {
+        let mut state = super::WindowState::default();
+        state.feed_cursor = Some("down:2".to_owned());
+
+        let (direction, next_cursor) =
+            super::recommendation_page_request(&state, Some("down:5")).unwrap();
+
+        assert_eq!(direction, "down");
+        assert_eq!(next_cursor, "down:6");
+    }
+
+    #[test]
+    fn first_root_browse_still_starts_at_the_upstream_first_page() {
+        let state = super::WindowState::default();
+
+        let (direction, next_cursor) =
+            super::recommendation_page_request(&state, None).unwrap();
+
+        assert_eq!(direction, "up");
+        assert_eq!(next_cursor, "down:1");
+    }
+
+    #[test]
+    fn empty_root_cursor_resumes_saved_upstream_cursor() {
+        let mut state = super::WindowState::default();
+        state.feed_cursor = Some("down:4".to_owned());
+
+        let (direction, next_cursor) =
+            super::recommendation_page_request(&state, Some("")).unwrap();
+
+        assert_eq!(direction, "down");
+        assert_eq!(next_cursor, "down:5");
     }
 }
