@@ -606,7 +606,11 @@ impl Plugin {
         // AccountService.login is a normal Retrofit JSON call in Android, but the
         // shared OkHttp interceptor wraps it in the native XCP envelope before
         // sending it. Reuse the same AES session and guest mid as the feed requests.
-        let mid = state.guest.as_ref().map(|guest| guest.mid).unwrap_or_default();
+        let mid = state
+            .guest
+            .as_ref()
+            .map(|guest| guest.mid)
+            .unwrap_or_default();
         Self::begin_encrypted_http(
             host,
             state,
