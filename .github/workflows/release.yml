@@ -1,0 +1,119 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish built .irisplugin archive to GitHub Releases
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      plugin_id: ${{ steps.meta.outputs.plugin_id }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify release tag and manifest version alignment
+        id: meta
+        shell: bash
+        env:
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          python3 -B package.py --manifest-only-check
+          PLUGIN_ID="$(python3 -B -c 'import json; print(json.load(open("plugin.json", encoding="utf-8"))["id"])')"
+          VERSION="$(python3 -B -c 'import json; print(json.load(open("plugin.json", encoding="utf-8"))["version"])')"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#v}"
+            [[ "$TAG_VERSION" == "$VERSION" ]] || { echo "Tag and manifest version mismatch" >&2; exit 1; }
+            PUBLISH=true
+          else
+            PUBLISH="${INPUT_PUBLISH:-false}"
+          fi
+          {
+            echo "version=$VERSION"
+            echo "plugin_id=$PLUGIN_ID"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component clippy --component rustfmt
+          rustup default 1.100.0
+          rustup target add wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run tests and build reproducible .irisplugin package
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          python3 -B package.py --locked --verify-reproducible --versioned-copy --output "$RUNNER_TEMP/dist"
+          node tests/wasm_smoke.cjs target/wasm32-unknown-unknown/release/iris_plugin_pipigx.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.plugin_id }}-v${{ steps.meta.outputs.version }}
+          path: |
+            ${{ runner.temp }}/dist/*.irisplugin
+            ${{ runner.temp }}/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    if: needs.build.outputs.publish == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PLUGIN_ID: ${{ needs.build.outputs.plugin_id }}
+      PLUGIN_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.plugin_id }}-v${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/release-assets
+      - name: Verify checksums and publish GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum -c SHA256SUMS
+          TAG="v${PLUGIN_VERSION}"
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES" <<EOF
+          ## 皮皮搞笑 Iris 插件 v${PLUGIN_VERSION}
+
+          插件 ID：`${PLUGIN_ID}`
+
+          Iris → 设置 → 插件 → 发现 → 手动安装 → GitHub 仓库，输入 `ecco2005/iris-plugin-pipigx`。
+
+          也可下载下方 `${PLUGIN_ID}.irisplugin` 本地安装。安装前请在 Iris 中审阅插件权限。
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./*.irisplugin ./SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" --latest ./*.irisplugin ./SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "${PLUGIN_ID} ${TAG}" --notes-file "$NOTES"
+          fi
