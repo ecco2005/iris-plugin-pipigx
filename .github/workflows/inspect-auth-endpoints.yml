@@ -75,12 +75,13 @@ jobs:
                 line=lines[j]
                 if redact.search(line): line=re.sub(r'"[^"]{8,}"','"<redacted>"',line)
                 print(f"{j+1}: {line[:420]}")
-          print("\\n===== TARGET API / LOGIN MANAGER CLASSES =====")
+          print("\\n===== NATIVE API FACTORY CLASSES (FULL SOURCE) =====")
           targeted=[
             "yt/e.java",
             "e7/b.java",
             "z6/d.java",
-            "cn/xiaochuankeji/zuiyouLite/ui/auth/LoginCaptchaActivity.java",
+            "cn/xiaochuankeji/zuiyouLite/api/account/AccountService.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/login/ActivityLoginNew.java",
             "cn/xiaochuankeji/zuiyouLite/ui/login/ActivityLoginProxy.java",
           ]
           for rel in targeted:
@@ -91,40 +92,23 @@ jobs:
               continue
             lines=p.read_text(errors="replace").splitlines()
             print(f"({len(lines)} lines)")
-            for i,line in enumerate(lines[:420]):
-              if any(k in line.lower() for k in ["accountservice","retrofit","baseurl","ippzone","izuiyou","user-agent","request-type","addheader","addinterceptor","key_login_from","public ","void ","observable","login"]):
-                print(f"{i+1}: {line[:420]}")
-          print("\\n===== NATIVE API FACTORY AND HEADER REFERENCES =====")
-          needles=[
-            "api.ippzone.com","api.izuiyou.com","api.pipigx.com",
-            "baseUrl(","addInterceptor(","addNetworkInterceptor(","addHeader(",
-            "Request-Type","User-Agent","okhttp/3.12.2","Zuiyou_lite",
-            "key_login_from","AccountService.class","new OkHttpClient",
-          ]
-          count=0
-          for p in root.rglob("*.java"):
-            try: src=p.read_text(errors="replace")
-            except Exception: continue
-            lines=src.splitlines()
-            hits=[i for i,line in enumerate(lines) if any(n.lower() in line.lower() for n in needles)]
-            if not hits: continue
-            print(f"\\n--- {p.relative_to(root)} ({len(lines)} lines) ---")
-            ranges=[]
-            for i in hits:
-              a,b=max(0,i-3),min(len(lines),i+6)
-              if ranges and a<=ranges[-1][1]: ranges[-1]=(ranges[-1][0],max(ranges[-1][1],b))
-              else: ranges.append((a,b))
-            for a,b in ranges[:8]:
-              for j in range(a,b):
-                print(f"{j+1}: {lines[j][:360]}")
-            count+=1
-            if count>=50: break
-          print("\\n===== OTHER LOGIN-CAPTCHA CLASS PATHS =====")
-          count=0
-          for p in root.rglob("*.java"):
-            name=str(p.relative_to(root)).lower()
-            if any(t in name for t in ("captcha","verifycode","accountservice")) and p not in [root/x for x in exact]:
-              print(name)
-              count+=1
-              if count>=120: break
+            if rel=="z6/d.java":
+              for i,line in enumerate(lines):
+                if any(t in line for t in [
+                  "public final void D(", "public void D(", "public Observable",
+                  "accountApi", "f111", ".A(", ".D(", "login(",
+                ]):
+                  a=max(0,i-3); b=min(len(lines),i+45)
+                  print(f"--- lines {a+1}-{b} ---")
+                  for j in range(a,b): print(f"{j+1}: {lines[j][:500]}")
+            else:
+              for i,line in enumerate(lines):
+                if any(t in line.lower() for t in [
+                  "retrofit", "baseurl", "ippzone", "izuiyou", "okhttp",
+                  "interceptor", "addheader", "user-agent", "request-type",
+                  "accountservice", "key_login_from", "public ", "observable",
+                  "public void", "public final void", "login(",
+                ]):
+                  a=max(0,i-3); b=min(len(lines),i+10)
+                  for j in range(a,b): print(f"{j+1}: {lines[j][:500]}")
           PY
