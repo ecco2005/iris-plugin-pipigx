@@ -133,7 +133,7 @@ impl Plugin {
                                         direction,
                                         next_cursor,
                                     )
-                                },
+                                }
                                 Err(message) => Ok(vec![source_error(
                                     request_id,
                                     message,
