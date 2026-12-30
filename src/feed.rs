@@ -210,18 +210,14 @@ pub fn parse_account_response(
         .filter(|token| !token.is_empty())
         .ok_or_else(|| "账号登录没有返回访问令牌".to_owned())?
         .to_owned();
-    let pw = field(value, "passwd")
-        .or_else(|| field(value, "pw"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-
     Ok(GuestIdentity {
         uuid: identity.uuid,
         did: identity.did,
         mid,
         token,
-        pw,
+        // The recommendation API only needs mid/token. Do not retain the account
+        // password hash returned by the login endpoint in the live plugin state.
+        pw: String::new(),
     })
 }
 
@@ -563,7 +559,7 @@ mod tests {
             let account = super::parse_account_response(&value, identity.clone()).unwrap();
             assert_eq!(account.mid, 123);
             assert_eq!(account.token, "t");
-            assert_eq!(account.pw, "p");
+            assert!(account.pw.is_empty());
         }
         let saved = json!({"mid":123,"token":"t"}).to_string();
         let account = super::parse_account_secret(&saved, identity).unwrap();
