@@ -225,10 +225,7 @@ pub fn parse_account_response(
     })
 }
 
-pub fn parse_account_secret(
-    raw: &str,
-    identity: PendingIdentity,
-) -> Result<GuestIdentity, String> {
+pub fn parse_account_secret(raw: &str, identity: PendingIdentity) -> Result<GuestIdentity, String> {
     let value: Value = iris_plugin_sdk::serde_json::from_str(raw)
         .map_err(|_| "保存的皮皮搞笑账号信息已损坏".to_owned())?;
     parse_account_response(&value, identity)
@@ -315,61 +312,66 @@ pub fn build_feed_page(
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     // Put a plainly labelled refresh row first, with a native icon action on its right.
     // Clicking the row opens the refresh folder; clicking its icon dispatches RefreshSource.
-    let mut entries = vec![SourceEntry {
-        playback_id: None,
-        details: None,
-        id: REFRESH_FOLDER_ID.to_owned(),
-        name: if folder_id.is_some() {
-            "↻ 再刷新推荐".to_owned()
-        } else {
-            "↻ 刷新推荐".to_owned()
+    let mut entries = vec![
+        SourceEntry {
+            playback_id: None,
+            details: None,
+            id: REFRESH_FOLDER_ID.to_owned(),
+            name: if folder_id.is_some() {
+                "↻ 再刷新推荐".to_owned()
+            } else {
+                "↻ 刷新推荐".to_owned()
+            },
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: Some("点击获取一轮最新推荐视频和图片".to_owned()),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some("刷新".to_owned()),
+            description: Some("点击此行或右侧刷新图标，重新获取最新推荐内容。".to_owned()),
+            watched_ratio: None,
+            actions: vec![EntryActionSpec {
+                id: REFRESH_ACTION_ID.to_owned(),
+                label: "刷新推荐".to_owned(),
+                icon: Some("refresh".to_owned()),
+            }],
+            playable_folder: false,
         },
-        kind: SourceEntryKind::Folder,
-        size: None,
-        modified_secs: None,
-        duration: None,
-        subtitle: Some("点击获取一轮最新推荐视频和图片".to_owned()),
-        variants: Vec::new(),
-        thumbnail: None,
-        badge: Some("刷新".to_owned()),
-        description: Some("点击此行或右侧刷新图标，重新获取最新推荐内容。".to_owned()),
-        watched_ratio: None,
-        actions: vec![EntryActionSpec {
-            id: REFRESH_ACTION_ID.to_owned(),
-            label: "刷新推荐".to_owned(),
-            icon: Some("refresh".to_owned()),
-        }],
-        playable_folder: false,
-    }, SourceEntry {
-        playback_id: None,
-        details: None,
-        id: ACCOUNT_ENTRY_ID.to_owned(),
-        name: if account_logged_in {
-            "皮皮账号 · 已登录".to_owned()
-        } else {
-            "登录皮皮搞笑账号".to_owned()
+        SourceEntry {
+            playback_id: None,
+            details: None,
+            id: ACCOUNT_ENTRY_ID.to_owned(),
+            name: if account_logged_in {
+                "皮皮账号 · 已登录".to_owned()
+            } else {
+                "登录皮皮搞笑账号".to_owned()
+            },
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: Some(if account_logged_in {
+                "已启用账号个性化推荐，可切换或退出账号".to_owned()
+            } else {
+                "登录后获取账号个性化推荐；也可继续使用游客推荐".to_owned()
+            }),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some("账号".to_owned()),
+            description: Some(
+                "打开账号登录窗口，支持手机号和密码登录；密码不会保存在插件中。".to_owned(),
+            ),
+            watched_ratio: None,
+            actions: vec![EntryActionSpec {
+                id: ACCOUNT_ACTION_ID.to_owned(),
+                label: "账号登录 / 切换".to_owned(),
+                icon: Some("user".to_owned()),
+            }],
+            playable_folder: false,
         },
-        kind: SourceEntryKind::Folder,
-        size: None,
-        modified_secs: None,
-        duration: None,
-        subtitle: Some(if account_logged_in {
-            "已启用账号个性化推荐，可切换或退出账号".to_owned()
-        } else {
-            "登录后获取账号个性化推荐；也可继续使用游客推荐".to_owned()
-        }),
-        variants: Vec::new(),
-        thumbnail: None,
-        badge: Some("账号".to_owned()),
-        description: Some("打开账号登录窗口，支持手机号和密码登录；密码不会保存在插件中。".to_owned()),
-        watched_ratio: None,
-        actions: vec![EntryActionSpec {
-            id: ACCOUNT_ACTION_ID.to_owned(),
-            label: "账号登录 / 切换".to_owned(),
-            icon: Some("user".to_owned()),
-        }],
-        playable_folder: false,
-    }];
+    ];
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
@@ -482,8 +484,9 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        GuestIdentity, PendingIdentity, ACCOUNT_ACTION_ID, ACCOUNT_ENTRY_ID, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
-        guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body,
+        ACCOUNT_ACTION_ID, ACCOUNT_ENTRY_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID,
+        REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
+        recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
