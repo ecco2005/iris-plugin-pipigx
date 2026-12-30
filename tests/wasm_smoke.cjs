@@ -226,7 +226,9 @@ async function main() {
     w.kind === 'label' && w.text.includes('短信验证码登录暂未开放')
   ), 'SMS login limitation is plainly disclosed in the account modal');
 
-  // Password login uses the Android client's MD5-prefix format and persists only mid/token.
+  // The native AccountService login JSON is encrypted by the shared OkHttp
+  // interceptor before transport. The unit tests separately verify the clear
+  // phone / MD5-prefix / region / loginfrom / loginto payload.
   callEvent(windowEvent({
     event: 'modal_submit', id: 'pipigx.account',
     values: { phone: '13800138000', password: 'password', region_code: '86' },
@@ -237,20 +239,23 @@ async function main() {
     'Pipi password login HttpStart',
   );
   const loginBody = closedBlobs.get(String(loginStart.task.body_handle));
-  assert.ok(loginBody, 'login body blob is captured by test host');
-  const loginPayload = JSON.parse(loginBody.toString('utf8'));
-  assert.equal(loginPayload.phone, '13800138000');
-  assert.equal(loginPayload.pw, '5f4dcc3b5aa765d6');
-  assert.equal(loginPayload.region_code, 86);
-  assert.equal(loginPayload.loginfrom, 'other');
-  assert.equal(loginPayload.loginto, 'wholepage');
-  assert.ok(loginStart.task.headers.some(pair =>
-    pair[0] === 'User-Agent' &&
-    pair[1].startsWith('okhttp/3.12.2 Zuiyou_lite/')
-  ), 'password login uses the official native Android user agent');
-  assert.ok(!loginStart.task.headers.some(pair =>
-    pair[0] === 'Origin' || pair[0] === 'Referer'
-  ), 'native password login does not send browser-only origin/referer headers');
+  assert.ok(loginBody, 'encrypted login body blob is captured by test host');
+  assert.ok(loginBody.length >= 32 && loginBody.length % 16 === 0,
+    'native AES-CBC login frame is block aligned');
+  assert.ok(!loginBody.toString('utf8').includes('13800138000'),
+    'phone and password digest are not sent as plaintext');
+  assert.match(loginStart.task.url, /\\/account\\/login\\?sign=[0-9a-f]{32}$/,
+    'password login URL carries the native request signature');
+  const loginHeaders = Object.fromEntries(loginStart.task.headers);
+  assert.equal(loginHeaders['Content-Type'], 'application/xcp');
+  assert.equal(loginHeaders['Request-Type'], 'text/json');
+  assert.equal(loginHeaders['X-Xc-Agent'], 'av=2.99.425,dt=0');
+  assert.ok(loginHeaders['X-Xc-Proto-Req'].startsWith('cat-'));
+  assert.equal(loginHeaders.ZYP, 'mid=123456');
+  assert.equal(loginHeaders['Accept-Encoding'], 'identity');
+  assert.ok(loginHeaders['User-Agent'].startsWith('okhttp/3.12.2 Zuiyou_lite/'));
+  assert.ok(!('Origin' in loginHeaders) && !('Referer' in loginHeaders),
+    'native password login does not send browser-only origin/referer headers');
 
   const loginRead = completeHttpStart(loginStart.id, loginStart.task.url, 9003, 'PipiLoginHttpStartCompleted');
   const loginCommands = completeRead(

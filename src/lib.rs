@@ -593,15 +593,28 @@ impl Plugin {
             Err(error) => return Ok(vec![ui::toast(format!("创建登录会话失败：{error:?}"))]),
         };
         let body = feed::password_login_request_body(phone, password, region_code);
-        Self::begin_http(
+        if state.crypto.is_none() {
+            match crypto::CryptoSession::new(host) {
+                Ok(session) => state.crypto = Some(session),
+                Err(error) => {
+                    return Ok(vec![ui::toast(format!(
+                        "初始化皮皮搞笑加密会话失败：{error:?}"
+                    ))]);
+                }
+            }
+        }
+        // AccountService.login is a normal Retrofit JSON call in Android, but the
+        // shared OkHttp interceptor wraps it in the native XCP envelope before
+        // sending it. Reuse the same AES session and guest mid as the feed requests.
+        let mid = state.guest.as_ref().map(|guest| guest.mid).unwrap_or_default();
+        Self::begin_encrypted_http(
             host,
             state,
             Id(0),
             &format!("{}/account/login", feed::API_BASE),
-            "https://h5.ippzone.com".into(),
-            "https://h5.ippzone.com/".into(),
             body,
             PendingKind::PasswordLogin { identity },
+            mid,
         )
     }
 
@@ -1090,7 +1103,9 @@ impl Plugin {
         let is_password_login = matches!(&pending.kind, PendingKind::PasswordLogin { .. });
         let encrypted = matches!(
             &pending.kind,
-            PendingKind::GuestRegister { .. } | PendingKind::RecommendFeed { .. }
+            PendingKind::GuestRegister { .. }
+                | PendingKind::RecommendFeed { .. }
+                | PendingKind::PasswordLogin { .. }
         );
         let response_bytes = if encrypted {
             let content_type =
