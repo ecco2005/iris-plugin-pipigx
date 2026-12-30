@@ -1139,6 +1139,7 @@ mod tests {
         build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
         share_request_body,
     };
+    use crate::feed;
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use iris_plugin_sdk::{
         api::SourceEntryKind,
