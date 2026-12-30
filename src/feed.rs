@@ -14,6 +14,8 @@ use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
+pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
+pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
@@ -173,6 +175,74 @@ pub fn parse_guest_response(
         token,
         pw,
     })
+}
+
+pub fn parse_account_response(
+    value: &Value,
+    identity: PendingIdentity,
+) -> Result<GuestIdentity, String> {
+    if value
+        .get("ret")
+        .and_then(Value::as_i64)
+        .is_some_and(|ret| ret != 1)
+        || value.get("success").and_then(Value::as_bool) == Some(false)
+    {
+        let message = value
+            .get("msg")
+            .or_else(|| value.get("message"))
+            .and_then(Value::as_str)
+            .map(|message| crate::parser::sanitize_source_text(message, 1024, false))
+            .filter(|message| !message.is_empty())
+            .unwrap_or_else(|| "皮皮搞笑账号登录失败".to_owned());
+        return Err(message);
+    }
+    let mid_value = field(value, "mid")
+        .or_else(|| value.pointer("/data/member_info/id"))
+        .or_else(|| value.pointer("/member_info/id"))
+        .ok_or_else(|| "账号登录没有返回账号 ID".to_owned())?;
+    let mid = mid_value
+        .as_u64()
+        .or_else(|| mid_value.as_i64().filter(|v| *v > 0).map(|v| v as u64))
+        .or_else(|| mid_value.as_str().and_then(|raw| raw.parse().ok()))
+        .ok_or_else(|| "账号登录返回的账号 ID 无效".to_owned())?;
+    let token = field(value, "token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| "账号登录没有返回访问令牌".to_owned())?
+        .to_owned();
+    let pw = field(value, "passwd")
+        .or_else(|| field(value, "pw"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+
+    Ok(GuestIdentity {
+        uuid: identity.uuid,
+        did: identity.did,
+        mid,
+        token,
+        pw,
+    })
+}
+
+pub fn parse_account_secret(
+    raw: &str,
+    identity: PendingIdentity,
+) -> Result<GuestIdentity, String> {
+    let value: Value = iris_plugin_sdk::serde_json::from_str(raw)
+        .map_err(|_| "保存的皮皮搞笑账号信息已损坏".to_owned())?;
+    parse_account_response(&value, identity)
+}
+
+pub fn password_login_request_body(phone: &str, password: &str, region_code: u32) -> String {
+    json!({
+        "phone": phone,
+        "pw": crate::auth::password_digest_prefix(password),
+        "region_code": region_code,
+        "loginfrom": "other",
+        "loginto": "other"
+    })
+    .to_string()
 }
 
 pub fn recommend_request_body(
