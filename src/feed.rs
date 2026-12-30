@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use iris_plugin_sdk::{
-    api::v2::source::{MediaDetails, SourceEntry, SourcePage},
+    api::v2::source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
     api::{RemoteResource, SourceEntryKind},
     client::Host,
     serde_json::{Value, json},
@@ -13,6 +13,7 @@ use iris_plugin_sdk::{
 use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
+pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
 pub const H_UA: &str =
@@ -238,8 +239,30 @@ pub fn recommend_page_request(
 pub fn build_feed_page(
     posts: Vec<ParsedPost>,
     next_cursor: String,
+    folder_id: Option<String>,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
-    let mut entries = Vec::new();
+    let mut entries = vec![SourceEntry {
+        playback_id: None,
+        details: None,
+        id: REFRESH_FOLDER_ID.to_owned(),
+        name: if folder_id.is_some() {
+            "↻ 再刷新推荐".to_owned()
+        } else {
+            "↻ 刷新推荐".to_owned()
+        },
+        kind: SourceEntryKind::Folder,
+        size: None,
+        modified_secs: None,
+        duration: None,
+        subtitle: Some("点击获取下一批视频和图片".to_owned()),
+        variants: Vec::new(),
+        thumbnail: None,
+        badge: Some("刷新".to_owned()),
+        description: Some("点击此项立即刷新推荐列表，继续获取新内容。".to_owned()),
+        watched_ratio: None,
+        actions: Vec::new(),
+        playable_folder: false,
+    }];
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
@@ -326,7 +349,7 @@ pub fn build_feed_page(
         siblings: Vec::new(),
         revision: None,
         source_id: SOURCE_ID.to_owned(),
-        folder_id: None,
+        folder_id: folder_id.clone(),
         parent_id: None,
         title: "皮皮搞笑 · 推荐".to_owned(),
         entries,
@@ -336,7 +359,13 @@ pub fn build_feed_page(
         authenticated: true,
         auth_hint: None,
         filters: Vec::new(),
-        breadcrumbs: Vec::new(),
+        breadcrumbs: folder_id
+            .as_ref()
+            .map(|_| vec![BreadcrumbItem {
+                folder_id: None,
+                label: "皮皮搞笑 · 推荐".to_owned(),
+            }])
+            .unwrap_or_default(),
     };
     (page, cached)
 }
@@ -436,14 +465,34 @@ mod tests {
                 },
             ],
         };
-        let (page, media) = build_feed_page(vec![post], "down:1".to_owned());
+        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None);
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries.len(), 3);
+        assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert!(page.entries[0].name.contains("刷新推荐"));
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
+    }
+
+    #[test]
+    fn refresh_entry_is_present_in_the_refresh_view_and_keeps_a_home_breadcrumb() {
+        let (page, _) = build_feed_page(
+            Vec::new(),
+            "down:3".to_owned(),
+            Some(super::REFRESH_FOLDER_ID.to_owned()),
+        );
+
+        assert_eq!(page.folder_id.as_deref(), Some(super::REFRESH_FOLDER_ID));
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].id, super::REFRESH_FOLDER_ID);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[0].name, "↻ 再刷新推荐");
+        assert_eq!(page.breadcrumbs.len(), 1);
+        assert_eq!(page.breadcrumbs[0].folder_id, None);
     }
 
     #[test]
@@ -502,8 +551,8 @@ mod tests {
                 cover: None,
             }],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned());
-        let entry = &page.entries[0];
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
+        let entry = page.entries.iter().find(|entry| entry.id.starts_with("feed:")).unwrap();
         assert!(entry.description.as_ref().unwrap().len() <= 512);
         assert!(!entry.description.as_ref().unwrap().contains('\u{202e}'));
         assert_eq!(entry.subtitle.as_deref(), Some("作者"));
@@ -537,8 +586,11 @@ mod tests {
                 },
             ],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned());
-        assert_eq!(page.entries.len(), 1);
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
+        assert_eq!(
+            page.entries.iter().filter(|entry| entry.id.starts_with("feed:")).count(),
+            1
+        );
         assert_eq!(cached.len(), 1);
     }
 
