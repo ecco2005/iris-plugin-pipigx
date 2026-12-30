@@ -194,6 +194,19 @@ async function main() {
   assert.equal(page.entries[2].kind, 'photo');
   assert.equal(page.next_page, 'down:1');
 
+  // Reopening the recommendation root must automatically create another
+  // recommendation request without requiring the visible refresh action.
+  const reopenCommands = callEvent(windowEvent({
+    event: 'source_browse', request_id: '101', source_id: 'recommend',
+    folder_id: null, page: null, query: null, filters: {},
+  }), 'ReopenRecommendationBrowse');
+  assert.equal(reopenCommands.length, 0);
+  const reopenedFeedStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
+    'fresh recommendation HttpStart after reopening the root',
+  );
+  assert.notEqual(reopenedFeedStart.id, feedStart.id);
+
   const refreshCommands = callEvent(windowEvent({
     event: 'source_entry_action', source_id: 'recommend', folder_id: null,
     entry_id: '__refresh_recommendations__', action_id: 'refresh_recommendations',
@@ -201,7 +214,7 @@ async function main() {
   assert.deepEqual(refreshCommands, [{ command: 'refresh_source', source_id: 'recommend' }]);
 
   const nextBrowse = callEvent(windowEvent({
-    event: 'source_browse', request_id: '101', source_id: 'recommend',
+    event: 'source_browse', request_id: '102', source_id: 'recommend',
     folder_id: null, page: null, query: null, filters: {},
   }), 'FreshRecommendationBrowse');
   assert.equal(nextBrowse.length, 0);
@@ -209,7 +222,7 @@ async function main() {
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
     'fresh recommendation session HttpStart after refresh',
   );
-  console.log('PASS: Wasm visible refresh row -> action -> reset session -> fresh recommendation request');
+  console.log('PASS: Wasm root reopen and visible refresh both start fresh recommendation requests');
 }
 
 main().catch(error => {
