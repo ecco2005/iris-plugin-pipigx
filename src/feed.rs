@@ -383,8 +383,7 @@ pub fn build_feed_page(
 mod tests {
     use super::{
         GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
-        guest_request_body,
-        parse_guest_response, recommend_page_request, recommend_request_body,
+        guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
@@ -491,7 +490,6 @@ mod tests {
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
-
 
     #[test]
     fn refresh_folder_page_keeps_a_home_breadcrumb_and_an_action_icon() {
