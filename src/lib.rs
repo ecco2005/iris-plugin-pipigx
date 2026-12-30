@@ -104,6 +104,17 @@ impl Plugin {
                     HostEvent::ResolveUrl { request_id, url } => {
                         Self::begin_resolve(host, state, request_id, url)
                     }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        ..
+                    } if source_id == feed::SOURCE_ID
+                        && action_id == feed::REFRESH_ACTION_ID =>
+                    {
+                        Ok(vec![HostCommand::RefreshSource {
+                            source_id: feed::SOURCE_ID.to_owned(),
+                        }])
+                    }
                     HostEvent::SourceBrowse {
                         request_id,
                         source_id,
@@ -113,10 +124,7 @@ impl Plugin {
                         ..
                     } => {
                         if source_id == feed::SOURCE_ID {
-                            let refresh_view = folder_id
-                                .as_deref()
-                                .is_some_and(|id| id == feed::REFRESH_FOLDER_ID);
-                            if folder_id.is_some() && !refresh_view {
+                            if folder_id.is_some() {
                                 return Ok(vec![source_error(
                                     request_id,
                                     "推荐内容没有这个子目录",
@@ -126,8 +134,8 @@ impl Plugin {
                             }
                             match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => {
-                                    // Root navigation and the visible refresh row both continue
-                                    // the upstream session from its saved cursor.
+                                    // Root navigation and RefreshSource both continue the
+                                    // upstream session from its saved cursor.
                                     if page.as_deref().is_none_or(str::is_empty) {
                                         state.feed_media.clear();
                                     }
@@ -1280,10 +1288,12 @@ mod tests {
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 3
-                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
-                    && page.entries[1].kind == SourceEntryKind::Video
-                    && page.entries[2].kind == SourceEntryKind::Photo
+                if page.entries.len() == 2
+                    && page.entries[0].kind == SourceEntryKind::Video
+                    && page.entries[0].actions.iter().any(|action|
+                        action.id == feed::REFRESH_ACTION_ID
+                            && action.icon.as_deref() == Some("refresh"))
+                    && page.entries[1].kind == SourceEntryKind::Photo
         ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
@@ -1292,10 +1302,24 @@ mod tests {
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
-                if page.entries.len() == 3
-                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
-                    && page.entries[1].kind == SourceEntryKind::Video
-                    && page.entries[2].kind == SourceEntryKind::Photo)));
+                if page.entries.len() == 2
+                    && page.entries[0].kind == SourceEntryKind::Video
+                    && page.entries[0].actions.iter().any(|action|
+                        action.id == feed::REFRESH_ACTION_ID
+                            && action.icon.as_deref() == Some("refresh"))
+                    && page.entries[1].kind == SourceEntryKind::Photo)));
+
+        let refresh = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:123:9001:0".to_owned(),
+            action_id: feed::REFRESH_ACTION_ID.to_owned(),
+        };
+        let commands = dispatch_event(&mut plugin, &mut host, scoped(window, generation, refresh));
+        assert!(matches!(
+            commands.as_slice(),
+            [HostCommand::RefreshSource { source_id }] if source_id == feed::SOURCE_ID
+        ));
     }
 
     #[test]
