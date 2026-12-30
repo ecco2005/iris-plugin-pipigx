@@ -1,7 +1,7 @@
 {
   "id": "community.pipigx",
   "name": "皮皮搞笑",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "author": "ecco2005",
   "description": "皮皮搞笑推荐流、分享播放和手机号密码账号登录插件；账号令牌保存在 Iris 系统凭据库。",
   "protocol": 2,
