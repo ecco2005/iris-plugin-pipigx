@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use iris_plugin_sdk::{
-    api::v2::source::{EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
+    api::v2::source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
     api::{RemoteResource, SourceEntryKind},
     client::Host,
     serde_json::{Value, json},
@@ -14,6 +14,7 @@ use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
+pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
 pub const H_UA: &str =
@@ -241,10 +242,34 @@ pub fn build_feed_page(
     next_cursor: String,
     folder_id: Option<String>,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
-    // Iris renders SourceEntry.actions as visible clickable icons on the row.
-    // Put the refresh button on the first real media item, not in a fake folder.
-    let mut entries = Vec::new();
-    let mut refresh_action_added = false;
+    // Put a plainly labelled refresh row first, with a native icon action on its right.
+    // Clicking the row opens the refresh folder; clicking its icon dispatches RefreshSource.
+    let mut entries = vec![SourceEntry {
+        playback_id: None,
+        details: None,
+        id: REFRESH_FOLDER_ID.to_owned(),
+        name: if folder_id.is_some() {
+            "↻ 再刷新推荐".to_owned()
+        } else {
+            "↻ 刷新推荐".to_owned()
+        },
+        kind: SourceEntryKind::Folder,
+        size: None,
+        modified_secs: None,
+        duration: None,
+        subtitle: Some("点击获取一轮最新推荐视频和图片".to_owned()),
+        variants: Vec::new(),
+        thumbnail: None,
+        badge: Some("刷新".to_owned()),
+        description: Some("点击此行或右侧刷新图标，重新获取最新推荐内容。".to_owned()),
+        watched_ratio: None,
+        actions: vec![EntryActionSpec {
+            id: REFRESH_ACTION_ID.to_owned(),
+            label: "刷新推荐".to_owned(),
+            icon: Some("refresh".to_owned()),
+        }],
+        playable_folder: false,
+    }];
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
@@ -281,16 +306,6 @@ pub fn build_feed_page(
             };
             let referer = format!("https://h5.ippzone.com/pp/post/{}", post.id);
             let thumb_url = media.cover.as_deref().unwrap_or(&media.url);
-            let actions = if refresh_action_added {
-                Vec::new()
-            } else {
-                refresh_action_added = true;
-                vec![EntryActionSpec {
-                    id: REFRESH_ACTION_ID.to_owned(),
-                    label: "刷新推荐".to_owned(),
-                    icon: Some("refresh".to_owned()),
-                }]
-            };
             entries.push(SourceEntry {
                 playback_id: None,
                 details: Some(MediaDetails {
@@ -316,7 +331,7 @@ pub fn build_feed_page(
                 badge: Some(label.to_owned()),
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
-                actions,
+                actions: Vec::new(),
                 playable_folder: false,
             });
             cached.push((
@@ -351,7 +366,15 @@ pub fn build_feed_page(
         authenticated: true,
         auth_hint: None,
         filters: Vec::new(),
-        breadcrumbs: Vec::new(),
+        breadcrumbs: folder_id
+            .as_ref()
+            .map(|_| {
+                vec![BreadcrumbItem {
+                    folder_id: None,
+                    label: "皮皮搞笑 · 推荐".to_owned(),
+                }]
+            })
+            .unwrap_or_default(),
     };
     (page, cached)
 }
@@ -359,7 +382,8 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, build_feed_page, guest_request_body,
+        GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
+        guest_request_body,
         parse_guest_response, recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
@@ -453,16 +477,38 @@ mod tests {
         };
         let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None);
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 2);
-        assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries.len(), 3);
+        assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[0].name, "↻ 刷新推荐");
         assert_eq!(page.entries[0].actions.len(), 1);
         assert_eq!(page.entries[0].actions[0].id, REFRESH_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "刷新推荐");
         assert_eq!(page.entries[0].actions[0].icon.as_deref(), Some("refresh"));
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
+    }
+
+
+    #[test]
+    fn refresh_folder_page_keeps_a_home_breadcrumb_and_an_action_icon() {
+        let (page, _) = build_feed_page(
+            Vec::new(),
+            "down:3".to_owned(),
+            Some(REFRESH_FOLDER_ID.to_owned()),
+        );
+
+        assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[0].name, "↻ 再刷新推荐");
+        assert_eq!(page.entries[0].actions[0].id, REFRESH_ACTION_ID);
+        assert_eq!(page.breadcrumbs.len(), 1);
+        assert_eq!(page.breadcrumbs[0].folder_id, None);
     }
 
     #[test]
