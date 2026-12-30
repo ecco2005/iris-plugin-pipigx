@@ -1,11 +1,11 @@
 [package]
 name = "iris-plugin-pipigx"
-version = "0.9.16"
+version = "0.9.17"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "Anonymous Pipi Gaoxiao media source and share-link resolver for Iris"
+description = "Pipi Gaoxiao media source, share-link resolver, and optional account login for Iris"
 
 [workspace]
 
