@@ -1276,17 +1276,25 @@ mod tests {
             feed_json,
         );
         assert_eq!(commands.len(), 1);
-        assert!(
-            matches!(&commands[0], HostCommand::ProvideSourcePage { page, .. }
-            if page.entries.len() == 2)
-        );
+        assert!(matches!(
+            &commands[0],
+            HostCommand::ProvideSourcePage { page, .. }
+                if page.entries.len() == 3
+                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
+                    && page.entries[1].kind == SourceEntryKind::Video
+                    && page.entries[2].kind == SourceEntryKind::Photo
+        ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
         let bytes = encode(&Reply::Ok { ok: commands }, 64 * 1024).unwrap();
         let decoded: Reply<HostCommand> =
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
-            if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }] if page.entries.len() == 2)));
+            if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
+                if page.entries.len() == 3
+                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
+                    && page.entries[1].kind == SourceEntryKind::Video
+                    && page.entries[2].kind == SourceEntryKind::Photo)));
     }
 
     #[test]
