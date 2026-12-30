@@ -847,7 +847,7 @@ impl Plugin {
             Err(error) => {
                 return Ok(vec![pending_error(
                     request_id,
-                    is_password_login,
+                    false,
                     format!("Iris 拒绝提交皮皮搞笑请求：{error:?}"),
                     SourceErrorKind::Network,
                 )]);
@@ -908,11 +908,11 @@ impl Plugin {
         let operation_id = match submit {
             Ok(operation_id) => operation_id,
             Err(error) => {
-                return Ok(vec![source_error(
+                return Ok(vec![pending_error(
                     request_id,
+                    is_password_login,
                     format!("Iris 拒绝提交皮皮搞笑请求：{error:?}"),
                     SourceErrorKind::Network,
-                    None,
                 )]);
             }
         };
