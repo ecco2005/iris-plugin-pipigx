@@ -68,6 +68,38 @@ jobs:
                 line=lines[j]
                 if redact.search(line): line=re.sub(r'"[^"]{8,}"','"<redacted>"',line)
                 print(f"{j+1}: {line[:420]}")
+          print("\\n===== APP API BASE / ACCOUNT SERVICE REFERENCES =====")
+          refs=re.compile(r"(?i)(AccountService|api\\.ippzone\\.com|api\\.izuiyou\\.com|api\\.pipigx\\.com|new Retrofit\\.Builder|baseUrl\\(|retrofit2\\.Retrofit|API_BASE|BASE_URL)")
+          count=0
+          for p in root.rglob("*.java"):
+            try: src=p.read_text(errors="replace")
+            except Exception: continue
+            lines=src.splitlines()
+            ix=[i for i,line in enumerate(lines) if refs.search(line)]
+            if not ix: continue
+            print(f"\\n--- {p.relative_to(root)} ({len(lines)} lines) ---")
+            ranges=[]
+            for i in ix:
+              a,b=max(0,i-5),min(len(lines),i+9)
+              if ranges and a<=ranges[-1][1]: ranges[-1]=(ranges[-1][0],max(ranges[-1][1],b))
+              else: ranges.append((a,b))
+            for a,b in ranges[:15]:
+              for j in range(a,b):
+                line=lines[j]
+                if re.search(r"(?i)(api.?key|app.?key|secret|private.?key|public.?key|token|authorization)",line):
+                  line=re.sub(r'"[^"]{8,}"','"<redacted>"',line)
+                print(f"{j+1}: {line[:360]}")
+            count+=1
+            if count>=100: break
+          print("\\n===== LOGIN REQUEST USER AGENT AND API HOST STRINGS =====")
+          for p in root.rglob("*.java"):
+            try: src=p.read_text(errors="replace")
+            except Exception: continue
+            if re.search(r"(?i)(okhttp/3\\.12\\.2|Zuiyou_lite|user-agent|h_sm)",src):
+              print(p.relative_to(root))
+              for i,line in enumerate(src.splitlines()):
+                if re.search(r"(?i)(okhttp/3\\.12\\.2|Zuiyou_lite|user-agent|h_sm)",line):
+                  print(f"{i+1}: {line[:300]}")
           print("\\n===== OTHER LOGIN-CAPTCHA CLASS PATHS =====")
           count=0
           for p in root.rglob("*.java"):
