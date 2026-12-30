@@ -12,6 +12,7 @@ on:
         default: false
 permissions:
   contents: read
+# Temporary main-branch trigger for the v0.9.10 bootstrap release.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
