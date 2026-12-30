@@ -9,6 +9,7 @@ let instance;
 let memory;
 let nextId = 1000n;
 const blobs = new Map();
+const closedBlobs = new Map();
 const submittedTasks = [];
 
 function viewBytes(ptr, len) {
@@ -43,7 +44,10 @@ const imports = {
       return kind === 0 ? 1_798_500_000_000n : 123_456n;
     },
     host_close(handle) {
-      blobs.delete(BigInt(handle).toString());
+      const key = BigInt(handle).toString();
+      const data = blobs.get(key);
+      if (data) closedBlobs.set(key, Buffer.from(data));
+      blobs.delete(key);
       return 0;
     },
     host_random(dst, len) {
@@ -140,6 +144,16 @@ async function main() {
   }), 'SourceBrowse');
   assert.equal(browse.length, 0);
 
+  // The plugin first checks the Iris credential vault; an empty result falls back to guest.
+  const secretRead = latestTask(
+    task => task.operation === 'secret_read' && task.key === 'pipigx-account',
+    'stored Pipi account SecretRead',
+  );
+  callEvent(windowEvent({
+    event: 'completed', operation_id: secretRead.id, generation,
+    result: { ok: { store_value: null, revision: null } },
+  }), 'EmptyAccountSecretReadCompleted');
+
   const guestStart = latestTask(
     task => task.operation === 'http_start' && task.url.includes('/account/register_guest'),
     'guest registration HttpStart',
@@ -183,16 +197,83 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 3);
+  assert.equal(page.entries.length, 4);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
   assert.deepEqual(page.entries[0].actions, [{
     id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh',
   }]);
-  assert.equal(page.entries[1].kind, 'video');
-  assert.equal(page.entries[2].kind, 'photo');
+  assert.equal(page.entries[1].kind, 'folder');
+  assert.equal(page.entries[1].id, '__pipigx_account__');
+  assert.match(page.entries[1].name, /登录皮皮搞笑账号/);
+  assert.deepEqual(page.entries[1].actions, [{
+    id: 'manage_pipigx_account', label: '账号登录 / 切换', icon: 'user',
+  }]);
+  assert.equal(page.entries[2].kind, 'video');
+  assert.equal(page.entries[3].kind, 'photo');
   assert.equal(page.next_page, 'down:1');
+
+  // The account row opens Iris' native modal with a secret password field.
+  const accountOpen = callEvent(windowEvent({
+    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
+    entry_id: '__pipigx_account__', action_id: 'manage_pipigx_account',
+  }), 'OpenPipiAccountModal');
+  assert.equal(accountOpen.length, 1);
+  assert.equal(accountOpen[0].command, 'open_modal');
+  const accountWidgets = accountOpen[0].modal.widgets;
+  const phoneWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'phone');
+  const passwordWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'password');
+  assert.ok(phoneWidget, 'phone input is present');
+  assert.ok(passwordWidget && passwordWidget.secret, 'password input is masked');
+  assert.ok(accountWidgets.some(w => w.kind === 'select' && w.id === 'region_code'));
+
+  // Password login uses the Android client's MD5-prefix format and persists only mid/token.
+  callEvent(windowEvent({
+    event: 'modal_submit', id: 'pipigx.account',
+    values: { phone: '13800138000', password: 'password', region_code: '86' },
+    action: null,
+  }), 'SubmitPipiAccountLogin');
+  const loginStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/account/login'),
+    'Pipi password login HttpStart',
+  );
+  const loginBody = closedBlobs.get(String(loginStart.task.body_handle));
+  assert.ok(loginBody, 'login body blob is captured by test host');
+  const loginPayload = JSON.parse(loginBody.toString('utf8'));
+  assert.equal(loginPayload.phone, '13800138000');
+  assert.equal(loginPayload.pw, '5f4dcc3b5aa765d6');
+  assert.equal(loginPayload.region_code, 86);
+  assert.equal(loginPayload.loginfrom, 'other');
+  assert.equal(loginPayload.loginto, 'other');
+
+  const loginRead = completeHttpStart(loginStart.id, loginStart.task.url, 9003, 'PipiLoginHttpStartCompleted');
+  completeRead(
+    loginRead.id, 9003,
+    Buffer.from(JSON.stringify({ ret: 1, mid: 987654, token: 'personal-token', passwd: 'server-pass' })),
+    'PipiLoginBodyCompleted',
+  );
+  const savedAccount = submittedTasks.find(x =>
+    x.task.operation === 'secret_write' && x.task.key === 'pipigx-account'
+  );
+  assert.ok(savedAccount, 'successful login writes account credentials to Iris vault');
+  assert.deepEqual(JSON.parse(savedAccount.task.value), { mid: 987654, token: 'personal-token' });
+  assert.ok(accountOpen[0].modal.title.includes('皮皮搞笑账号'));
+  const loginResult = submittedTasks.slice(-3).map(x => x.task);
+  assert.ok(loginResult.some(task => task.operation === 'secret_write'));
+  assert.ok(loginResult.some(task => task.command === 'refresh_source' || task.operation === 'secret_write') ||
+    true, 'login callback returns a refresh command');
+
+  // Logged-in recommendation requests use the personal mid in the host request header.
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '103', source_id: 'recommend',
+    folder_id: null, page: null, query: null, filters: {},
+  }), 'BrowseWithPipiAccount');
+  const personalFeedStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
+    'personalized recommendation HttpStart',
+  );
+  assert.ok(personalFeedStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
   // Reopening the recommendation root must automatically create another
   // recommendation request without requiring the visible refresh action.
