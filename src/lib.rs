@@ -140,25 +140,24 @@ impl Plugin {
                                     None,
                                 )]);
                             }
-                            if refresh_view {
+                            if should_reset_recommendation_session(
+                                folder_id.as_deref(),
+                                page.as_deref(),
+                            ) {
+                                // Every visit to the recommendation root starts a new feed.
+                                // A non-empty page cursor is the only path that continues
+                                // the current session for ordinary downward pagination.
                                 reset_recommendation_session(state);
                             }
                             match recommendation_page_request(state, page.as_deref()) {
-                                Ok((direction, next_cursor)) => {
-                                    // Normal root navigation resumes the current feed session;
-                                    // explicit refresh clears it and starts a fresh session.
-                                    if page.as_deref().is_none_or(str::is_empty) {
-                                        state.feed_media.clear();
-                                    }
-                                    Self::begin_feed_browse(
-                                        host,
-                                        state,
-                                        request_id,
-                                        direction,
-                                        next_cursor,
-                                        folder_id,
-                                    )
-                                }
+                                Ok((direction, next_cursor)) => Self::begin_feed_browse(
+                                    host,
+                                    state,
+                                    request_id,
+                                    direction,
+                                    next_cursor,
+                                    folder_id,
+                                ),
                                 Err(message) => Ok(vec![source_error(
                                     request_id,
                                     message,
@@ -993,8 +992,15 @@ impl Plugin {
     }
 }
 
-/// Resolve a browse cursor. Root navigation resumes the saved upstream cursor,
-/// while the first-ever browse starts a new recommendation session at "up".
+/// Resolve an upstream cursor after the caller has reset state for a fresh root visit.
+/// Explicit non-empty Iris cursors continue the current recommendation session.
+fn should_reset_recommendation_session(folder_id: Option<&str>, page: Option<&str>) -> bool {
+    folder_id == Some(feed::REFRESH_FOLDER_ID)
+        || (folder_id.is_none() && page.is_none_or(str::is_empty))
+}
+
+/// Resolve an upstream cursor after the caller has reset state for a fresh root visit.
+/// Explicit non-empty Iris cursors continue the current recommendation session.
 fn recommendation_page_request(
     state: &WindowState,
     requested_cursor: Option<&str>,
@@ -1513,16 +1519,53 @@ mod tests {
     }
 
     #[test]
-    fn reopening_recommend_source_continues_from_saved_upstream_cursor() {
+    fn reopening_recommend_source_resets_session_but_pagination_keeps_it() {
         let mut state = super::WindowState::default();
-        state.feed_session_id = Some("stable-session".to_owned());
+        state.feed_session_id = Some("old-session".to_owned());
         state.feed_cursor = Some("down:2".to_owned());
+        state.feed_media.insert(
+            "old-entry".to_owned(),
+            crate::feed::FeedMedia {
+                post_id: "1".to_owned(),
+                media_id: "1".to_owned(),
+                index: 0,
+                url: "https://example.com/old.mp4".to_owned(),
+                cover: None,
+                title: "old".to_owned(),
+                description: String::new(),
+                author: None,
+                kind: crate::parser::MediaKind::Video,
+                referer: "https://h5.ippzone.com/pp/post/1".to_owned(),
+            },
+        );
 
+        // Reopening the root is a fresh visit, not a continuation of the old cursor.
+        assert!(super::should_reset_recommendation_session(None, None));
+        assert!(super::should_reset_recommendation_session(None, Some("")));
+        assert!(!super::should_reset_recommendation_session(
+            None,
+            Some("down:2")
+        ));
+        assert!(super::should_reset_recommendation_session(
+            Some(crate::feed::REFRESH_FOLDER_ID),
+            None
+        ));
+        super::reset_recommendation_session(&mut state);
         let (direction, next_cursor) = super::recommendation_page_request(&state, None).unwrap();
+        assert_eq!(direction, "up");
+        assert_eq!(next_cursor, "down:1");
+        assert!(state.feed_session_id.is_none());
+        assert!(state.feed_cursor.is_none());
+        assert!(state.feed_media.is_empty());
 
+        // An explicit Iris pagination cursor still continues the current feed.
+        state.feed_session_id = Some("current-session".to_owned());
+        state.feed_cursor = Some("down:1".to_owned());
+        let (direction, next_cursor) =
+            super::recommendation_page_request(&state, Some("down:1")).unwrap();
         assert_eq!(direction, "down");
-        assert_eq!(next_cursor, "down:3");
-        assert_eq!(state.feed_session_id.as_deref(), Some("stable-session"));
+        assert_eq!(next_cursor, "down:2");
+        assert_eq!(state.feed_session_id.as_deref(), Some("current-session"));
     }
 
     #[test]
@@ -1548,14 +1591,17 @@ mod tests {
     }
 
     #[test]
-    fn empty_root_cursor_resumes_saved_upstream_cursor() {
+    fn empty_root_browse_is_reset_before_resolving_its_cursor() {
         let mut state = super::WindowState::default();
         state.feed_cursor = Some("down:4".to_owned());
+        state.feed_session_id = Some("old-session".to_owned());
 
+        super::reset_recommendation_session(&mut state);
         let (direction, next_cursor) =
             super::recommendation_page_request(&state, Some("")).unwrap();
 
-        assert_eq!(direction, "down");
-        assert_eq!(next_cursor, "down:5");
+        assert_eq!(direction, "up");
+        assert_eq!(next_cursor, "down:1");
+        assert!(state.feed_session_id.is_none());
     }
 }
