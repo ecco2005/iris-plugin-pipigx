@@ -1641,17 +1641,16 @@ mod tests {
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 4
+                if page.entries.len() == 3
                     && page.entries[0].kind == SourceEntryKind::Folder
                     && page.entries[0].id == feed::REFRESH_FOLDER_ID
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::REFRESH_ACTION_ID
                             && action.icon.as_deref() == Some("refresh"))
-                    && page.entries[1].id == feed::ACCOUNT_ENTRY_ID
-                    && page.entries[1].actions.iter().any(|action|
+                    && page.entries[0].actions.iter().any(|action|
                         action.id == feed::ACCOUNT_ACTION_ID)
-                    && page.entries[2].kind == SourceEntryKind::Video
-                    && page.entries[3].kind == SourceEntryKind::Photo
+                    && page.entries[1].kind == SourceEntryKind::Video
+                    && page.entries[2].kind == SourceEntryKind::Photo
         ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
@@ -1660,17 +1659,16 @@ mod tests {
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
-                if page.entries.len() == 4
+                if page.entries.len() == 3
                     && page.entries[0].kind == SourceEntryKind::Folder
                     && page.entries[0].id == feed::REFRESH_FOLDER_ID
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::REFRESH_ACTION_ID
                             && action.icon.as_deref() == Some("refresh"))
-                    && page.entries[1].id == feed::ACCOUNT_ENTRY_ID
-                    && page.entries[1].actions.iter().any(|action|
+                    && page.entries[0].actions.iter().any(|action|
                         action.id == feed::ACCOUNT_ACTION_ID)
-                    && page.entries[2].kind == SourceEntryKind::Video
-                    && page.entries[3].kind == SourceEntryKind::Photo)));
+                    && page.entries[1].kind == SourceEntryKind::Video
+                    && page.entries[2].kind == SourceEntryKind::Photo)));
 
         let window_id = Id(window);
         let refresh = HostEvent::SourceEntryAction {
