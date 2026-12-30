@@ -30,11 +30,11 @@
 
 ### GitHub 仓库安装（目标方式）
 
-独立仓库与第一个 GitHub Release 准备好后，在 Iris 中打开：
+在 Iris 中打开：
 
 **设置 → 插件 → 发现 → 手动安装 → GitHub 仓库…**
 
-输入独立仓库地址（例如 `ecco2005/iris-plugin-pipigx`），Iris 会读取该仓库最新 Release，校验 `SHA256SUMS`，并在权限审阅后安装。仓库地址最终以实际创建的 owner/repository 为准。
+输入仓库地址 `ecco2005/iris-plugin-pipigx`，Iris 会读取该仓库最新 Release，校验 `SHA256SUMS`，并在权限审阅后安装。
 
 ### 本地安装包
 
@@ -49,7 +49,6 @@ Iris 的本地插件安装器接收 `.irisplugin` 包，而不是单独的 `plug
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked --release --target wasm32-unknown-unknown
 python3 -B package.py --locked --verify-reproducible --versioned-copy
