@@ -329,7 +329,14 @@ pub fn build_feed_page(
         }),
         variants: Vec::new(),
         thumbnail: None,
-        badge: Some(if account_logged_in { "已登录" } else { "刷新" }.to_owned()),
+        badge: Some(
+            if account_logged_in {
+                "已登录"
+            } else {
+                "刷新"
+            }
+            .to_owned(),
+        ),
         description: Some(
             "悬停本行，右侧第一个按钮刷新推荐，第二个按钮打开皮皮账号登录/切换窗口。".to_owned(),
         ),
@@ -460,9 +467,9 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID,
-        REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
-        recommend_page_request, recommend_request_body,
+        ACCOUNT_ACTION_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID,
+        build_feed_page, guest_request_body, parse_guest_response, recommend_page_request,
+        recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
@@ -603,7 +610,13 @@ mod tests {
         assert_eq!(page.entries[0].actions[1].id, ACCOUNT_ACTION_ID);
         assert_eq!(page.entries[0].actions[1].label, "登录 / 切换皮皮账号");
         assert_eq!(page.entries[0].actions[1].icon.as_deref(), Some("info"));
-        assert!(page.entries[0].subtitle.as_deref().unwrap().contains("悬停本行"));
+        assert!(
+            page.entries[0]
+                .subtitle
+                .as_deref()
+                .unwrap()
+                .contains("悬停本行")
+        );
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
         assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
