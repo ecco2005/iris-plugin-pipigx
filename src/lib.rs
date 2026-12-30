@@ -210,6 +210,9 @@ impl Plugin {
                         ..
                     } => {
                         if source_id == feed::SOURCE_ID {
+                            if folder_id.as_deref() == Some(feed::ACCOUNT_ENTRY_ID) {
+                                return Ok(vec![Self::account_modal(state)]);
+                            }
                             let refresh_view = folder_id
                                 .as_deref()
                                 .is_some_and(|id| id == feed::REFRESH_FOLDER_ID);
@@ -842,11 +845,11 @@ impl Plugin {
         let operation_id = match submit {
             Ok(operation_id) => operation_id,
             Err(error) => {
-                return Ok(vec![source_error(
+                return Ok(vec![pending_error(
                     request_id,
+                    is_password_login,
                     format!("Iris 拒绝提交皮皮搞笑请求：{error:?}"),
                     SourceErrorKind::Network,
-                    None,
                 )]);
             }
         };
@@ -873,14 +876,15 @@ impl Plugin {
         body: String,
         kind: PendingKind,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let is_password_login = matches!(&kind, PendingKind::PasswordLogin { .. });
         let body_blob = match host.blob(body.as_bytes()) {
             Ok(blob) => blob,
             Err(error) => {
-                return Ok(vec![source_error(
+                return Ok(vec![pending_error(
                     request_id,
-                    format!("创建皮皮搞笑分享请求数据失败：{error:?}"),
+                    is_password_login,
+                    format!("创建皮皮搞笑请求数据失败：{error:?}"),
                     SourceErrorKind::Network,
-                    None,
                 )]);
             }
         };
