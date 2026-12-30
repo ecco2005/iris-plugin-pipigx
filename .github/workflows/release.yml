@@ -1,4 +1,5 @@
 name: Release
+# Trigger the v0.9.11 release from the formatted main commit.
 on:
   push:
     branches: [main]
