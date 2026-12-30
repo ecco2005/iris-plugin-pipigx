@@ -1492,7 +1492,8 @@ mod tests {
         use iris_plugin_sdk::serde_json::json;
         use iris_plugin_sdk::{
             api::v2::{
-                Generation, HostCommand, HostEvent, Id, MESSAGE_LIMIT, Reply, Role, task::Task,
+                Generation, HostCommand, HostEvent, Id, MESSAGE_LIMIT, Reply, Role,
+                task::{CredentialBucket, Task},
             },
             json::{decode, encode},
             testing::{MockHost, init_event},
@@ -1579,6 +1580,25 @@ mod tests {
         };
         let commands = dispatch_event(&mut plugin, &mut host, scoped(window, generation, browse));
         assert!(commands.is_empty());
+        let (secret_op, secret_task) = host.pop();
+        assert!(matches!(
+            secret_task,
+            Task::SecretRead {
+                bucket: CredentialBucket::Plugin,
+                ref key,
+            } if key == "pipigx-account"
+        ));
+        let secret_result = HostEvent::Completed {
+            operation_id: secret_op,
+            generation,
+            result: json!({ "ok": { "store_value": null, "revision": null } }),
+        };
+        let commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, secret_result),
+        );
+        assert!(commands.is_empty());
         let (guest_op, guest_task) = host.pop();
         assert!(matches!(guest_task, Task::HttpStart { method, .. } if method == "POST"));
 
@@ -1621,14 +1641,17 @@ mod tests {
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 3
+                if page.entries.len() == 4
                     && page.entries[0].kind == SourceEntryKind::Folder
                     && page.entries[0].id == feed::REFRESH_FOLDER_ID
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::REFRESH_ACTION_ID
                             && action.icon.as_deref() == Some("refresh"))
-                    && page.entries[1].kind == SourceEntryKind::Video
-                    && page.entries[2].kind == SourceEntryKind::Photo
+                    && page.entries[1].id == feed::ACCOUNT_ENTRY_ID
+                    && page.entries[1].actions.iter().any(|action|
+                        action.id == feed::ACCOUNT_ACTION_ID)
+                    && page.entries[2].kind == SourceEntryKind::Video
+                    && page.entries[3].kind == SourceEntryKind::Photo
         ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
