@@ -244,7 +244,7 @@ async function main() {
     'native AES-CBC login frame is block aligned');
   assert.ok(!loginBody.toString('utf8').includes('13800138000'),
     'phone and password digest are not sent as plaintext');
-  assert.match(loginStart.task.url, /\\/account\\/login\\?sign=[0-9a-f]{32}$/,
+  assert.ok(new RegExp('/account/login\\?sign=[0-9a-f]{32}$').test(loginStart.task.url),
     'password login URL carries the native request signature');
   const loginHeaders = Object.fromEntries(loginStart.task.headers);
   assert.equal(loginHeaders['Content-Type'], 'application/xcp');
