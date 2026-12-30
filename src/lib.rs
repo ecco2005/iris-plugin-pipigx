@@ -1067,6 +1067,7 @@ impl Plugin {
         state: &mut WindowState,
         pending: PendingRequest,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let is_password_login = matches!(&pending.kind, PendingKind::PasswordLogin { .. });
         let encrypted = matches!(
             &pending.kind,
             PendingKind::GuestRegister { .. } | PendingKind::RecommendFeed { .. }
@@ -1110,7 +1111,6 @@ impl Plugin {
             }
         };
 
-        let is_password_login = matches!(&pending.kind, PendingKind::PasswordLogin { .. });
         match pending.kind {
             PendingKind::GuestRegister {
                 identity,
