@@ -897,7 +897,10 @@ impl Plugin {
         // The other Pipi endpoints are browser-style H5 requests and keep their
         // Origin/Referer and mobile Chrome user agent.
         let mut headers = vec![
-            ("Content-Type".into(), "application/json;charset=utf-8".into()),
+            (
+                "Content-Type".into(),
+                "application/json;charset=utf-8".into(),
+            ),
             ("Accept".into(), "application/json".into()),
         ];
         if is_password_login {
