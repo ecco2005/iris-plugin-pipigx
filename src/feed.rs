@@ -375,8 +375,8 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        GuestIdentity, PendingIdentity, build_feed_page, guest_request_body, parse_guest_response,
-        recommend_page_request, recommend_request_body, REFRESH_FOLDER_ID,
+        GuestIdentity, PendingIdentity, REFRESH_FOLDER_ID, build_feed_page, guest_request_body,
+        parse_guest_response, recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
