@@ -311,6 +311,7 @@ pub fn build_feed_page(
     posts: Vec<ParsedPost>,
     next_cursor: String,
     folder_id: Option<String>,
+    account_logged_in: bool,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     // Put a plainly labelled refresh row first, with a native icon action on its right.
     // Clicking the row opens the refresh folder; clicking its icon dispatches RefreshSource.
@@ -337,6 +338,35 @@ pub fn build_feed_page(
             id: REFRESH_ACTION_ID.to_owned(),
             label: "刷新推荐".to_owned(),
             icon: Some("refresh".to_owned()),
+        }],
+        playable_folder: false,
+    }, SourceEntry {
+        playback_id: None,
+        details: None,
+        id: ACCOUNT_ENTRY_ID.to_owned(),
+        name: if account_logged_in {
+            "皮皮账号 · 已登录".to_owned()
+        } else {
+            "登录皮皮搞笑账号".to_owned()
+        },
+        kind: SourceEntryKind::Folder,
+        size: None,
+        modified_secs: None,
+        duration: None,
+        subtitle: Some(if account_logged_in {
+            "已启用账号个性化推荐，可切换或退出账号".to_owned()
+        } else {
+            "登录后获取账号个性化推荐；也可继续使用游客推荐".to_owned()
+        }),
+        variants: Vec::new(),
+        thumbnail: None,
+        badge: Some("账号".to_owned()),
+        description: Some("打开账号登录窗口，支持手机号和密码登录；密码不会保存在插件中。".to_owned()),
+        watched_ratio: None,
+        actions: vec![EntryActionSpec {
+            id: ACCOUNT_ACTION_ID.to_owned(),
+            label: "账号登录 / 切换".to_owned(),
+            icon: Some("user".to_owned()),
         }],
         playable_folder: false,
     }];
@@ -452,7 +482,7 @@ pub fn build_feed_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
+        GuestIdentity, PendingIdentity, ACCOUNT_ACTION_ID, ACCOUNT_ENTRY_ID, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
         guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
@@ -503,6 +533,43 @@ mod tests {
     }
 
     #[test]
+    fn password_login_payload_matches_android_field_names_and_digest() {
+        let body: serde_json::Value = serde_json::from_str(&super::password_login_request_body(
+            "13800138000",
+            "password",
+            86,
+        ))
+        .unwrap();
+        assert_eq!(body["phone"], "13800138000");
+        assert_eq!(body["pw"], "5f4dcc3b5aa765d6");
+        assert_eq!(body["region_code"], 86);
+        assert_eq!(body["loginfrom"], "other");
+        assert_eq!(body["loginto"], "other");
+    }
+
+    #[test]
+    fn parses_account_login_root_or_data_object_and_persists_only_token_fields() {
+        let identity = PendingIdentity {
+            uuid: "u".into(),
+            did: "d".into(),
+        };
+        for value in [
+            json!({"ret":1,"mid":123,"token":"t","passwd":"p"}),
+            json!({"ret":1,"data":{"member_info":{"id":123},"token":"t","passwd":"p"}}),
+        ] {
+            let account = super::parse_account_response(&value, identity.clone()).unwrap();
+            assert_eq!(account.mid, 123);
+            assert_eq!(account.token, "t");
+            assert_eq!(account.pw, "p");
+        }
+        let saved = json!({"mid":123,"token":"t"}).to_string();
+        let account = super::parse_account_secret(&saved, identity).unwrap();
+        assert_eq!(account.mid, 123);
+        assert_eq!(account.token, "t");
+        assert!(account.pw.is_empty());
+    }
+
+    #[test]
     fn parses_guest_register_root_or_data_object() {
         for value in [
             json!({"ret":1,"mid":123,"token":"t","pw":"p"}),
@@ -544,9 +611,9 @@ mod tests {
                 },
             ],
         };
-        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None);
+        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 3);
+        assert_eq!(page.entries.len(), 4);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
@@ -555,8 +622,10 @@ mod tests {
         assert_eq!(page.entries[0].actions[0].label, "刷新推荐");
         assert_eq!(page.entries[0].actions[0].icon.as_deref(), Some("refresh"));
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[1].id, ACCOUNT_ENTRY_ID);
+        assert_eq!(page.entries[1].actions[0].id, ACCOUNT_ACTION_ID);
+        assert_eq!(page.entries[2].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[3].kind, SourceEntryKind::Photo);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
@@ -567,10 +636,11 @@ mod tests {
             Vec::new(),
             "down:3".to_owned(),
             Some(REFRESH_FOLDER_ID.to_owned()),
+            false,
         );
 
         assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
-        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries.len(), 2);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 再刷新推荐");
