@@ -592,19 +592,21 @@ mod tests {
         };
         let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 4);
+        assert_eq!(page.entries.len(), 3);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
-        assert_eq!(page.entries[0].actions.len(), 1);
+        assert_eq!(page.entries[0].actions.len(), 2);
         assert_eq!(page.entries[0].actions[0].id, REFRESH_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "刷新推荐");
         assert_eq!(page.entries[0].actions[0].icon.as_deref(), Some("refresh"));
+        assert_eq!(page.entries[0].actions[1].id, ACCOUNT_ACTION_ID);
+        assert_eq!(page.entries[0].actions[1].label, "登录 / 切换皮皮账号");
+        assert_eq!(page.entries[0].actions[1].icon.as_deref(), Some("info"));
+        assert!(page.entries[0].subtitle.as_deref().unwrap().contains("悬停本行"));
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.entries[1].id, ACCOUNT_ENTRY_ID);
-        assert_eq!(page.entries[1].actions[0].id, ACCOUNT_ACTION_ID);
-        assert_eq!(page.entries[2].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[3].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
@@ -619,11 +621,12 @@ mod tests {
         );
 
         assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
-        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 再刷新推荐");
         assert_eq!(page.entries[0].actions[0].id, REFRESH_ACTION_ID);
+        assert_eq!(page.entries[0].actions[1].id, ACCOUNT_ACTION_ID);
         assert_eq!(page.breadcrumbs.len(), 1);
         assert_eq!(page.breadcrumbs[0].folder_id, None);
     }
