@@ -207,6 +207,15 @@ async function main() {
   );
   assert.notEqual(reopenedFeedStart.id, feedStart.id);
 
+  // Hiding and reopening Iris' Browse sidebar must refresh the currently active Pipi source.
+  callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
+    active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
+    sidebar_open: false, sidebar_mode: 'browse' }, 'BrowseSidebarClosed');
+  const sidebarReopen = callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
+    active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
+    sidebar_open: true, sidebar_mode: 'browse' }, 'BrowseSidebarReopened');
+  assert.deepEqual(sidebarReopen, [{ command: 'refresh_source', source_id: 'recommend' }]);
+
   const refreshCommands = callEvent(windowEvent({
     event: 'source_entry_action', source_id: 'recommend', folder_id: null,
     entry_id: '__refresh_recommendations__', action_id: 'refresh_recommendations',
