@@ -106,14 +106,15 @@ jobs:
           cat > "$NOTES" <<EOF
           ## 皮皮搞笑 Iris 插件 v${PLUGIN_VERSION}
 
-          插件 ID：`${PLUGIN_ID}`
+          插件 ID：\`${PLUGIN_ID}\`
 
-          Iris → 设置 → 插件 → 发现 → 手动安装 → GitHub 仓库，输入 `ecco2005/iris-plugin-pipigx`。
+          Iris → 设置 → 插件 → 发现 → 手动安装 → GitHub 仓库，输入 \`ecco2005/iris-plugin-pipigx\`。
 
-          也可下载下方 `${PLUGIN_ID}.irisplugin` 本地安装。安装前请在 Iris 中审阅插件权限。
+          也可下载下方 \`${PLUGIN_ID}.irisplugin\` 本地安装。安装前请在 Iris 中审阅插件权限。
           EOF
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" ./*.irisplugin ./SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" --latest ./*.irisplugin ./SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "${PLUGIN_ID} ${TAG}" --notes-file "$NOTES"
           fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES"
