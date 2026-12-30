@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 2 --connect-timeout 15 --max-time 300 \
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 300 \
             'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
             --output /tmp/pipigx.apk
           unzip -tq /tmp/pipigx.apk
