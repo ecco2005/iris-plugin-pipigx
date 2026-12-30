@@ -90,7 +90,11 @@ impl Plugin {
         event: HostEvent<Value>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         match event {
-            HostEvent::WorkspaceChanged { sidebar_open, sidebar_mode, .. } => {
+            HostEvent::WorkspaceChanged {
+                sidebar_open,
+                sidebar_mode,
+                ..
+            } => {
                 let browse_visible = sidebar_open && sidebar_mode == SidebarTab::Browse;
                 let reopened = self.browse_sidebar_visible == Some(false) && browse_visible;
                 self.browse_sidebar_visible = Some(browse_visible);
@@ -1623,7 +1627,10 @@ mod tests {
     }
     #[test]
     fn reopening_browse_sidebar_refreshes_only_on_visibility_transition() {
-        use iris_plugin_sdk::{api::v2::{HostEvent, SidebarTab}, testing::MockHost};
+        use iris_plugin_sdk::{
+            api::v2::{HostEvent, SidebarTab},
+            testing::MockHost,
+        };
 
         let mut plugin = super::Plugin::default();
         let mut host = MockHost::default();
@@ -1638,18 +1645,45 @@ mod tests {
         };
 
         // First workspace snapshot seeds state; it must not race the initial browse.
-        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap().is_empty());
+        assert!(
+            plugin
+                .on_event(&mut host, update(true, SidebarTab::Browse))
+                .unwrap()
+                .is_empty()
+        );
         // Closing the sidebar arms the next open transition.
-        assert!(plugin.on_event(&mut host, update(false, SidebarTab::Browse)).unwrap().is_empty());
-        let commands = plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap();
-        assert!(matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend"));
+        assert!(
+            plugin
+                .on_event(&mut host, update(false, SidebarTab::Browse))
+                .unwrap()
+                .is_empty()
+        );
+        let commands = plugin
+            .on_event(&mut host, update(true, SidebarTab::Browse))
+            .unwrap();
+        assert!(
+            matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend")
+        );
 
         // Theme and locale changes while the browse sidebar remains open do not refetch.
-        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap().is_empty());
+        assert!(
+            plugin
+                .on_event(&mut host, update(true, SidebarTab::Browse))
+                .unwrap()
+                .is_empty()
+        );
         // Switching to Playlist then back to Browse is also a new browse activation.
-        assert!(plugin.on_event(&mut host, update(true, SidebarTab::Playlist)).unwrap().is_empty());
-        let commands = plugin.on_event(&mut host, update(true, SidebarTab::Browse)).unwrap();
-        assert!(matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend"));
+        assert!(
+            plugin
+                .on_event(&mut host, update(true, SidebarTab::Playlist))
+                .unwrap()
+                .is_empty()
+        );
+        let commands = plugin
+            .on_event(&mut host, update(true, SidebarTab::Browse))
+            .unwrap();
+        assert!(
+            matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend")
+        );
     }
-
 }
