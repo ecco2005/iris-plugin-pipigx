@@ -708,7 +708,7 @@ mod tests {
                 cover: None,
             }],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
         let entry = page
             .entries
             .iter()
@@ -747,7 +747,7 @@ mod tests {
                 },
             ],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None);
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
         assert_eq!(
             page.entries
                 .iter()
