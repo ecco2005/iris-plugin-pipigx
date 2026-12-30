@@ -306,68 +306,48 @@ pub fn build_feed_page(
     folder_id: Option<String>,
     account_logged_in: bool,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
-    // Put a plainly labelled refresh row first, with a native icon action on its right.
-    // Clicking the row opens the refresh folder; clicking its icon dispatches RefreshSource.
-    let mut entries = vec![
-        SourceEntry {
-            playback_id: None,
-            details: None,
-            id: REFRESH_FOLDER_ID.to_owned(),
-            name: if folder_id.is_some() {
-                "↻ 再刷新推荐".to_owned()
-            } else {
-                "↻ 刷新推荐".to_owned()
-            },
-            kind: SourceEntryKind::Folder,
-            size: None,
-            modified_secs: None,
-            duration: None,
-            subtitle: Some("点击获取一轮最新推荐视频和图片".to_owned()),
-            variants: Vec::new(),
-            thumbnail: None,
-            badge: Some("刷新".to_owned()),
-            description: Some("点击此行或右侧刷新图标，重新获取最新推荐内容。".to_owned()),
-            watched_ratio: None,
-            actions: vec![EntryActionSpec {
+    // Keep account management beside refresh on the first row. Iris renders
+    // SourceEntry actions as row-level hover buttons; a separate synthetic folder
+    // is easy to miss among the feed entries on compact sidebars.
+    let mut entries = vec![SourceEntry {
+        playback_id: None,
+        details: None,
+        id: REFRESH_FOLDER_ID.to_owned(),
+        name: if folder_id.is_some() {
+            "↻ 再刷新推荐".to_owned()
+        } else {
+            "↻ 刷新推荐".to_owned()
+        },
+        kind: SourceEntryKind::Folder,
+        size: None,
+        modified_secs: None,
+        duration: None,
+        subtitle: Some(if account_logged_in {
+            "点击刷新个性化推荐；悬停本行可切换或退出账号".to_owned()
+        } else {
+            "点击刷新推荐；悬停本行可登录皮皮账号获取个性化推荐".to_owned()
+        }),
+        variants: Vec::new(),
+        thumbnail: None,
+        badge: Some(if account_logged_in { "已登录" } else { "刷新" }.to_owned()),
+        description: Some(
+            "悬停本行，右侧第一个按钮刷新推荐，第二个按钮打开皮皮账号登录/切换窗口。".to_owned(),
+        ),
+        watched_ratio: None,
+        actions: vec![
+            EntryActionSpec {
                 id: REFRESH_ACTION_ID.to_owned(),
                 label: "刷新推荐".to_owned(),
                 icon: Some("refresh".to_owned()),
-            }],
-            playable_folder: false,
-        },
-        SourceEntry {
-            playback_id: None,
-            details: None,
-            id: ACCOUNT_ENTRY_ID.to_owned(),
-            name: if account_logged_in {
-                "皮皮账号 · 已登录".to_owned()
-            } else {
-                "登录皮皮搞笑账号".to_owned()
             },
-            kind: SourceEntryKind::Folder,
-            size: None,
-            modified_secs: None,
-            duration: None,
-            subtitle: Some(if account_logged_in {
-                "已启用账号个性化推荐，可切换或退出账号".to_owned()
-            } else {
-                "登录后获取账号个性化推荐；也可继续使用游客推荐".to_owned()
-            }),
-            variants: Vec::new(),
-            thumbnail: None,
-            badge: Some("账号".to_owned()),
-            description: Some(
-                "打开账号登录窗口，支持手机号和密码登录；密码不会保存在插件中。".to_owned(),
-            ),
-            watched_ratio: None,
-            actions: vec![EntryActionSpec {
+            EntryActionSpec {
                 id: ACCOUNT_ACTION_ID.to_owned(),
-                label: "账号登录 / 切换".to_owned(),
-                icon: Some("user".to_owned()),
-            }],
-            playable_folder: false,
-        },
-    ];
+                label: "登录 / 切换皮皮账号".to_owned(),
+                icon: Some("info".to_owned()),
+            },
+        ],
+        playable_folder: false,
+    }];
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
