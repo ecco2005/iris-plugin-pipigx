@@ -118,13 +118,22 @@ impl Plugin {
                                 )]);
                             }
                             match feed::recommend_page_request(page.as_deref()) {
-                                Ok((direction, next_cursor)) => Self::begin_feed_browse(
-                                    host,
-                                    state,
-                                    request_id,
-                                    direction,
-                                    next_cursor,
-                                ),
+                                Ok((direction, next_cursor)) => {
+                                    // A root browse starts a new upstream recommendation
+                                    // session. Reusing the previous session_id made the API
+                                    // return the same first batch whenever Iris reopened this
+                                    // source in the same window.
+                                    if page.as_deref().is_none_or(str::is_empty) {
+                                        reset_recommendation_session(state);
+                                    }
+                                    Self::begin_feed_browse(
+                                        host,
+                                        state,
+                                        request_id,
+                                        direction,
+                                        next_cursor,
+                                    )
+                                },
                                 Err(message) => Ok(vec![source_error(
                                     request_id,
                                     message,
@@ -939,6 +948,12 @@ impl Plugin {
     }
 }
 
+/// Start a clean upstream feed session when Iris browses the source from its root.
+fn reset_recommendation_session(state: &mut WindowState) {
+    state.feed_session_id = None;
+    state.feed_media.clear();
+}
+
 fn response_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
@@ -1384,5 +1399,31 @@ mod tests {
             canonical_referer("123", ""),
             "https://h5.ippzone.com/pp/post/123?pid=123&type=post"
         );
+    }
+
+    #[test]
+    fn reopening_recommend_source_discards_previous_session_and_media_cache() {
+        let mut state = super::WindowState::default();
+        state.feed_session_id = Some("stale-session".to_owned());
+        state.feed_media.insert(
+            "feed:old:1:0".to_owned(),
+            crate::feed::FeedMedia {
+                post_id: "old".to_owned(),
+                media_id: "1".to_owned(),
+                index: 0,
+                url: "https://video03.szsttkj.com/old.mp4".to_owned(),
+                cover: None,
+                title: "旧内容".to_owned(),
+                description: String::new(),
+                author: None,
+                kind: crate::parser::MediaKind::Video,
+                referer: "https://h5.ippzone.com/pp/post/old".to_owned(),
+            },
+        );
+
+        super::reset_recommendation_session(&mut state);
+
+        assert!(state.feed_session_id.is_none());
+        assert!(state.feed_media.is_empty());
     }
 }
