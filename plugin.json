@@ -11,7 +11,9 @@
   "permissions": [
     "media_source",
     "url_resolver",
-    "net_http"
+    "net_http",
+    "ui_modal",
+    "notifications"
   ],
   "network": {
     "net_public": true,
