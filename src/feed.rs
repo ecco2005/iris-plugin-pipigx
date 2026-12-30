@@ -219,7 +219,7 @@ pub fn recommend_request_body(
 pub fn recommend_page_request(
     cursor: Option<&str>,
 ) -> Result<(&'static str, String), &'static str> {
-    match cursor {
+    match cursor.filter(|value| !value.is_empty()) {
         None => Ok(("up", "down:1".to_owned())),
         // Recover a view created by 0.9.4, which used the static "down" cursor.
         Some("down") => Ok(("down", "down:2".to_owned())),
@@ -473,8 +473,16 @@ mod tests {
     }
 
     #[test]
+    fn recommendation_page_cursor_treats_empty_value_as_a_fresh_root() {
+        assert_eq!(
+            recommend_page_request(Some("")).unwrap(),
+            ("up", "down:1".to_owned())
+        );
+    }
+
+    #[test]
     fn recommendation_page_cursor_rejects_invalid_tokens() {
-        for cursor in ["", "up", "down:0", "down:abc", "down:-1"] {
+        for cursor in ["up", "down:0", "down:abc", "down:-1"] {
             assert!(recommend_page_request(Some(cursor)).is_err(), "{cursor}");
         }
     }
