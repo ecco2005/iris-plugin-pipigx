@@ -194,7 +194,20 @@ pub fn parse_account_response(
             .map(|message| crate::parser::sanitize_source_text(message, 1024, false))
             .filter(|message| !message.is_empty())
             .unwrap_or_else(|| "皮皮搞笑账号登录失败".to_owned());
-        return Err(message);
+        let code = value
+            .get("ret")
+            .or_else(|| value.get("code"))
+            .map(|code| {
+                code.as_i64()
+                    .map(|number| number.to_string())
+                    .or_else(|| code.as_str().map(str::to_owned))
+            })
+            .flatten()
+            .filter(|code| !code.is_empty());
+        return Err(match code {
+            Some(code) => format!("{message}（服务端代码：{code}）"),
+            None => message,
+        });
     }
     let mid_value = field(value, "mid")
         .or_else(|| value.pointer("/data/member_info/id"))
@@ -548,6 +561,13 @@ mod tests {
             assert_eq!(account.token, "t");
             assert!(account.pw.is_empty());
         }
+        let error = super::parse_account_response(
+            &json!({"ret":-1001,"msg":"请求参数错误"}),
+            identity.clone(),
+        )
+        .unwrap_err();
+        assert_eq!(error, "请求参数错误（服务端代码：-1001）");
+
         let saved = json!({"mid":123,"token":"t"}).to_string();
         let account = super::parse_account_secret(&saved, identity).unwrap();
         assert_eq!(account.mid, 123);
