@@ -3,6 +3,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - 'release/v*'
   workflow_dispatch:
     inputs:
       publish_release:
@@ -33,6 +35,7 @@ jobs:
         shell: bash
         env:
           INPUT_PUBLISH: ${{ inputs.publish_release }}
+          REF_CREATED: ${{ github.event.created }}
         run: |
           set -euo pipefail
           python3 -B package.py --manifest-only-check
@@ -41,6 +44,10 @@ jobs:
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             TAG_VERSION="${GITHUB_REF_NAME#v}"
             [[ "$TAG_VERSION" == "$VERSION" ]] || { echo "Tag and manifest version mismatch" >&2; exit 1; }
+            PUBLISH=true
+          elif [[ "${GITHUB_REF:-}" == refs/heads/release/v* && "${REF_CREATED:-false}" == "true" ]]; then
+            BRANCH_VERSION="${GITHUB_REF_NAME#release/v}"
+            [[ "$BRANCH_VERSION" == "$VERSION" ]] || { echo "Release branch and manifest version mismatch" >&2; exit 1; }
             PUBLISH=true
           else
             PUBLISH="${INPUT_PUBLISH:-false}"
@@ -115,6 +122,6 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" ./*.irisplugin ./SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" --latest ./*.irisplugin ./SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "${PLUGIN_ID} ${TAG}" --notes-file "$NOTES"
+            gh release create "$TAG" --target "$GITHUB_SHA" --latest ./*.irisplugin ./SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "${PLUGIN_ID} ${TAG}" --notes-file "$NOTES"
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES"
