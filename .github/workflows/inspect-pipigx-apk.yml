@@ -26,6 +26,77 @@ jobs:
           unzip -l /tmp/pipigx.apk | sed -n '1,80p'
           unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*[.]dex|AndroidManifest.xml|/lib/.*[.]so' | sed -n '1,60p' || true
 
+      - name: Extract raw strings from APK DEX files
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Decompile APK with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            'https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip' \
+            --output /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          java -version
+          set +e
+          /tmp/jadx/bin/jadx --no-res --threads-count 4 -d /tmp/pipigx-src /tmp/pipigx.apk \
+            >/tmp/jadx.out 2>/tmp/jadx.err
+          jadx_status=$?
+          set -e
+          echo "JADX_EXIT_CODE=$jadx_status"
+          echo '=== JADX STDERR (tail) ==='
+          tail -80 /tmp/jadx.err || true
+          echo '=== JADX STDOUT (tail) ==='
+          tail -40 /tmp/jadx.out || true
+          if [ "$jadx_status" -ne 0 ] && [ ! -d /tmp/pipigx-src/sources ]; then
+            echo 'JADX failed without producing a source tree; raw DEX strings were already extracted.'
+            exit 0
+          fi
+          echo "JADX_PARTIAL_OR_COMPLETE_SOURCE_TREE=$(find /tmp/pipigx-src/sources -type f -name '*.java' | wc -l)"
+          echo "JADX_DECOMPILE_STEP_FINISHED_WITH_CODE=$jadx_status"
+
+      - name: Extract comment, review and media API references
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== RAW DEX STRINGS: IPPZONE / PIPIGX / COMMENT ==='
+          while IFS= read -r dex; do
+            echo "DEX=$dex"
+            unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 \
+              | grep -Ei 'ippzone|pipigx|comment|review|reply|discuss|/ppapi/|/user/' \
+              | sed -n '1,600p' || true
+          done < <(unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex$')
+          echo '=== DECOMPILED SOURCE COUNTS ==='
+          find /tmp/pipigx-src/sources -type f -name '*.java' | wc -l
+          echo '=== PIPIGX / IPPZONE URLS ==='
+          grep -RniE 'https?://[^"[:space:]]*(ippzone|pipigx)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | sed -n '1,250p' || true
+          echo '=== COMMENT / REVIEW / REPLY API PATHS ==='
+          grep -RniE '["/](comment|comments|review|reviews|reply|replies|discuss|discussion)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | sed -n '1,350p' || true
+          echo '=== HTTP ANNOTATIONS AROUND COMMENT METHODS ==='
+          grep -RniE '(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl|addPathSegment).{0,160}(comment|review|reply)|(comment|review|reply).{0,160}(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl)' /tmp/pipigx-src/sources \
+            | sed -n '1,250p' || true
+          echo '=== APP PACKAGE AND VERSION ==='
+          grep -RniE 'versionName|versionCode|cn\.xiaochuankeji\.zuiyouLite' /tmp/pipigx-src/resources /tmp/pipigx-src/sources \
+            | sed -n '1,50p' || true
+ > /tmp/dex-list.txt
+          echo "DEX_COUNT=$(wc -l < /tmp/dex-list.txt)"
+          while IFS= read -r dex; do
+            echo "=== RAW STRINGS: $dex ==="
+            unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 \
+              | grep -Ei 'ippzone|pipigx|comment|review|reply|discuss|/ppapi/|/user/' \
+              | sed -n '1,300p' || true
+          done < /tmp/dex-list.txt
+
       - name: Install Java 17 for JADX
         uses: actions/setup-java@v4
         with:
