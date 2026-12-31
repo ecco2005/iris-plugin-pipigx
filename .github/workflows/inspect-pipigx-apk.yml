@@ -89,10 +89,7 @@ jobs:
             "$SRC/ui/postdetail/comment/CommentDetailModel.java:175:265" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:34:90" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:570:644"; do
-            file="${spec%:*}"
-            range="${spec##*:}"
-            start="${range%:*}"
-            end="${range#*:}"
+            IFS=: read -r file start end <<< "$spec"
             echo "=== SOURCE $file LINES $start-$end ==="
             sed -n "${start},${end}p" "$file" | grep -v '@Metadata' || true
           done
