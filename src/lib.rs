@@ -2329,6 +2329,20 @@ mod tests {
                     && page.entries[5].kind == SourceEntryKind::Video
                     && page.entries[6].kind == SourceEntryKind::Photo)));
 
+        let share_video = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:123:9001:0".to_owned(),
+            action_id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+        };
+        let share_commands =
+            dispatch_event(&mut plugin, &mut host, scoped(window, generation, share_video));
+        assert!(matches!(
+            share_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://video03.szsttkj.com/video/test.mp4"
+        ));
+
         let window_id = Id(window);
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
