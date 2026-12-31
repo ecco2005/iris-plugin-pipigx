@@ -1,0 +1,65 @@
+name: Targeted Pipi activity service inspection
+on:
+  push:
+    branches: [analysis/pipi-auth-endpoints]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Download official Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! curl --fail --location --retry 1 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 90 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o /tmp/pipigx.apk; then
+            rm -f /tmp/pipigx.apk
+            curl --fail --location --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 300 \
+              -H 'Referer: https://www.32r.com/app/133725.html' -A 'Mozilla/5.0' \
+              'https://api.32r.com/down/133725' -o /tmp/pipigx.apk
+          fi
+          unzip -tq /tmp/pipigx.apk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors \
+            'https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip' -o /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          /tmp/jadx/bin/jadx --help | grep -E -- '--single-class|single-class'
+      - name: Decompile only activity list service and model classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pipi-targeted
+          classes=(
+            cn.xiaochuankeji.zuiyouLite.api.favorite.FavoriteService
+            cn.xiaochuankeji.zuiyouLite.api.like.LikeListService
+            cn.xiaochuankeji.zuiyouLite.api.mark.MarkService
+            cn.xiaochuankeji.zuiyouLite.api.eye.MarkEyeService
+            cn.xiaochuankeji.zuiyouLite.api.user.UserService
+            cn.xiaochuankeji.zuiyouLite.api.post.PostListService
+            cn.xiaochuankeji.zuiyouLite.ui.user.history.HistoryListModel
+            cn.xiaochuankeji.zuiyouLite.ui.user.history.ActivityHistoryList
+            cn.xiaochuankeji.zuiyouLite.ui.me.history.LocalHistoryModel
+          )
+          for cls in "${classes[@]}"; do
+            echo "===== DECOMPILE $cls ====="
+            /tmp/jadx/bin/jadx --threads-count 4 --no-res --show-bad-code \
+              --single-class "$cls" --output-dir "/tmp/pipi-targeted/${cls##*.}" /tmp/pipigx.apk \
+              >"/tmp/${cls##*.}.jadx.log" 2>&1 || true
+            found=$(find "/tmp/pipi-targeted/${cls##*.}" -type f -name "*.java" -print -quit)
+            if [ -n "$found" ]; then
+              sed -n '1,260p' "$found"
+            else
+              echo "CLASS_NOT_DECOMPILED: $cls"
+              tail -15 "/tmp/${cls##*.}.jadx.log" || true
+            fi
+          done
