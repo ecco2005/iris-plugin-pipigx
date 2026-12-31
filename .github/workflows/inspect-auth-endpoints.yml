@@ -151,3 +151,34 @@ jobs:
                 if count>60: break
             if count>60: break
           PY
+
+      - name: Enumerate personal activity APIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root=Path("/tmp/pipigx-src/sources")
+          ann=re.compile(r'@(?:o|POST|GET)\\s*\\(\\s*"([^"]+)"')
+          keywords=re.compile(r'(?i)(like|liked|attitude|favorite|favourite|collect|collection|star|history|browse|view|record|eye|watch|mark|trace|footprint|my/|user/|post/|feed|recommend|subscribe)')
+          for p in sorted(root.rglob("*.java")):
+            try:
+              lines=p.read_text(errors="replace").splitlines()
+            except Exception:
+              continue
+            matches=[]
+            for i,line in enumerate(lines):
+              m=ann.search(line)
+              if m and keywords.search(m.group(1)+" "+str(p)):
+                signature=""
+                for j in range(i+1,min(len(lines),i+5)):
+                  if re.search(r'Observable<|Call<|Single<|Flowable<',lines[j]):
+                    signature=lines[j].strip()
+                    break
+                matches.append((i+1,m.group(1),signature))
+            if matches:
+              print("\\n--- "+str(p.relative_to(root))+" ---")
+              for line,endpoint,signature in matches:
+                print(f"{line}: {endpoint}  {signature}")
+          PY
