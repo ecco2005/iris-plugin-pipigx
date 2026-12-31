@@ -408,6 +408,14 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
 /// item or marked comment can contain its parent post under a nested post key).
 /// Walk known container keys and collect objects that look like actual Pipi posts.
 pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
+    if raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .is_some_and(Vec::is_empty)
+    {
+        return Ok(Vec::new());
+    }
     let mut candidates = Vec::new();
     collect_activity_posts(raw, 0, &mut candidates);
     let posts = parse_post_items(&candidates.iter().map(|v| (*v).clone()).collect::<Vec<_>>())?;
