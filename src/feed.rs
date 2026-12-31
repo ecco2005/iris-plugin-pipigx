@@ -40,6 +40,7 @@ pub const LIKED_POSTS_FOLDER_ID: &str = "__pipigx_my_liked_posts__";
 pub const LIKED_REVIEWS_FOLDER_ID: &str = "__pipigx_my_liked_reviews__";
 pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
 pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
+pub const COMMENTS_FOLDER_PREFIX: &str = "comments:";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
@@ -680,6 +681,33 @@ pub fn build_feed_page(
                 },
             ));
         }
+
+        // Keep the original post's discussion separately expandable from its media rows.
+        entries.push(SourceEntry {
+            playback_id: None,
+            details: None,
+            id: format!("{COMMENTS_FOLDER_PREFIX}{}", post.id),
+            name: format!("💬 查看评论 · {}", post.id),
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: author.clone(),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some("评论".to_owned()),
+            description: Some(if post_text.is_empty() {
+                "打开这条帖子的评论区，查看评论文字以及评论里的图片和视频。".to_owned()
+            } else {
+                format!(
+                    "原帖：{}",
+                    crate::parser::sanitize_source_text(&post_text, 700, true)
+                )
+            }),
+            watched_ratio: None,
+            actions: Vec::new(),
+            playable_folder: false,
+        });
     }
 
     let page = SourcePage {
@@ -969,7 +997,7 @@ mod tests {
         let (page, media) =
             build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 7);
+        assert_eq!(page.entries.len(), 8);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
@@ -1011,6 +1039,9 @@ mod tests {
         assert_eq!(page.entries[5].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
         assert!(page.entries[6].actions.is_empty());
+        assert_eq!(page.entries[7].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[7].id, "comments:123");
+        assert_eq!(page.entries[7].name, "💬 查看评论 · 123");
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
