@@ -51,6 +51,9 @@ struct WindowState {
     account_loaded: bool,
     account_logged_in: bool,
     secret_pending: BTreeMap<Id, SecretContinuation>,
+    history_pending: BTreeMap<Id, HistoryContinuation>,
+    play_history: Vec<feed::FeedMedia>,
+    history_loaded: bool,
 }
 
 fn reset_recommendation_session(state: &mut WindowState) {
@@ -65,6 +68,17 @@ struct SecretContinuation {
     direction: String,
     next_cursor: String,
     folder_id: Option<String>,
+}
+
+struct HistoryContinuation {
+    request_id: Id,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActivityKind {
+    Liked,
+    Favorites,
+    MarkEye,
 }
 
 struct PendingRequest {
@@ -98,6 +112,12 @@ enum PendingKind {
     },
     PasswordLogin {
         identity: feed::PendingIdentity,
+    },
+    PersonalList {
+        kind: ActivityKind,
+        folder_id: String,
+        title: String,
+        cursor: String,
     },
 }
 
@@ -144,6 +164,7 @@ impl Plugin {
                 if state.generation != generation {
                     state.pending.clear();
                     state.secret_pending.clear();
+                    state.history_pending.clear();
                     state.account_loaded = false;
                     state.generation = generation;
                 }
