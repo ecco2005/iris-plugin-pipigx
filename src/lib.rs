@@ -14,7 +14,7 @@ use iris_plugin_sdk::{
             ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
             source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
             task::{CredentialBucket, Task},
-            task_result::{HttpResult, ReadResult},
+            task_result::{HttpResult, ReadResult, StoreRead, StoreWrite},
         },
     },
     client::{Host, completed},
@@ -53,6 +53,7 @@ struct WindowState {
     account_logged_in: bool,
     secret_pending: BTreeMap<Id, SecretContinuation>,
     history_pending: BTreeMap<Id, HistoryContinuation>,
+    history_write_dirty: bool,
     play_history: Vec<feed::FeedMedia>,
     history_loaded: bool,
 }
@@ -72,8 +73,15 @@ struct SecretContinuation {
     tab: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryTaskKind {
+    Read,
+    Write,
+}
+
 struct HistoryContinuation {
     request_id: Option<Id>,
+    kind: HistoryTaskKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1325,7 +1333,14 @@ impl Plugin {
         result: Value,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if let Some(history_pending) = state.history_pending.remove(&operation_id) {
-            return Self::complete_history_read(host, state, result, history_pending);
+            return match history_pending.kind {
+                HistoryTaskKind::Read => {
+                    Self::complete_history_read(host, state, result, history_pending)
+                }
+                HistoryTaskKind::Write => {
+                    Self::complete_history_write(host, state, result, history_pending)
+                }
+            };
         }
         if let Some(secret_pending) = state.secret_pending.remove(&operation_id) {
             return Self::complete_secret_read(host, state, result, secret_pending);
