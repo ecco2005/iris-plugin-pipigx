@@ -570,6 +570,41 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
             }
         }
 
+        // Some personal-list responses omit "imgs" entirely and return
+        // video metadata only in the "videos" object keyed by media ID.
+        // The normal post parser must still expose those clips as playable items.
+        if media.is_empty() {
+            if let Some(video_map) = videos.and_then(Value::as_object) {
+                for (media_id, video) in video_map {
+                    if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
+                        continue;
+                    }
+                    let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str)
+                        })
+                        .and_then(|raw| normalize_feed_media_url(raw).ok());
+                    let Some(url) = url else { continue };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|items| items.first())
+                        .and_then(Value::as_str)
+                        .and_then(|raw| normalize_feed_media_url(raw).ok())
+                        .or_else(|| cover_url(media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id.clone(),
+                        url,
+                        cover,
+                    });
+                }
+            }
+        }
+
         if !media.is_empty() {
             let title = if text.is_empty() {
                 format!("皮皮搞笑 · {id}")
