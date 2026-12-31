@@ -12,9 +12,9 @@ use iris_plugin_sdk::{
         RemoteResource, SourceEntryKind, SourceErrorKind,
         v2::{
             ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
-            source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
+            source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
             task::{CredentialBucket, Task},
-            task_result::{HttpResult, ReadResult},
+            task_result::{HttpResult, ReadResult, StoreRead, StoreWrite},
         },
     },
     client::{Host, completed},
@@ -45,6 +45,7 @@ struct WindowState {
     crypto: Option<crypto::CryptoSession>,
     guest: Option<feed::GuestIdentity>,
     feed_session_id: Option<String>,
+    feed_tab: Option<String>,
     /// Upstream cursor to use when the source is reopened at its root.
     feed_cursor: Option<String>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
@@ -52,6 +53,7 @@ struct WindowState {
     account_logged_in: bool,
     secret_pending: BTreeMap<Id, SecretContinuation>,
     history_pending: BTreeMap<Id, HistoryContinuation>,
+    history_write_dirty: bool,
     play_history: Vec<feed::FeedMedia>,
     history_loaded: bool,
 }
@@ -68,10 +70,18 @@ struct SecretContinuation {
     direction: String,
     next_cursor: String,
     folder_id: Option<String>,
+    tab: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryTaskKind {
+    Read,
+    Write,
 }
 
 struct HistoryContinuation {
     request_id: Option<Id>,
+    kind: HistoryTaskKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,10 +106,12 @@ enum PendingKind {
         direction: String,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: String,
     },
     RecommendFeed {
         next_cursor: String,
         folder_id: Option<String>,
+        tab: String,
     },
     Resolve {
         referer: String,
@@ -113,9 +125,6 @@ enum PendingKind {
     },
     PasswordLogin {
         identity: feed::PendingIdentity,
-    },
-    FavoriteFolders {
-        cursor: String,
     },
     PersonalList {
         kind: ActivityKind,
@@ -193,6 +202,38 @@ impl Plugin {
                     } if source_id == feed::SOURCE_ID && action_id == feed::ACCOUNT_ACTION_ID => {
                         Ok(vec![Self::account_modal(state)])
                     }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        entry_id,
+                        ..
+                    } if (source_id == feed::SOURCE_ID || source_id == SOURCE_ID)
+                        && (action_id == feed::SHARE_VIDEO_ACTION_ID
+                            || action_id == feed::SHARE_POST_ACTION_ID) =>
+                    {
+                        if let Some(media) = state.feed_media.get(&entry_id) {
+                            let is_post_link = action_id == feed::SHARE_POST_ACTION_ID;
+                            let share_text = if is_post_link {
+                                media.referer.clone()
+                            } else if media.kind == parser::MediaKind::Video
+                                && !media.url.trim().is_empty()
+                            {
+                                media.url.clone()
+                            } else {
+                                media.referer.clone()
+                            };
+                            Ok(vec![
+                                HostCommand::CopyToClipboard { text: share_text },
+                                ui::toast(if is_post_link {
+                                    "已复制原帖链接；直链无法播放时可使用此链接"
+                                } else {
+                                    "已复制视频直链"
+                                }),
+                            ])
+                        } else {
+                            Ok(vec![ui::toast("分享链接已失效，请刷新列表后重试")])
+                        }
+                    }
                     HostEvent::ModalSubmit { id, values, action } if id == ACCOUNT_MODAL_ID => {
                         match action.as_deref() {
                             Some("logout") => Self::logout_account(host, state),
@@ -232,7 +273,7 @@ impl Plugin {
                         folder_id,
                         query,
                         page,
-                        ..
+                        filters,
                     } => {
                         if source_id == feed::SOURCE_ID {
                             if folder_id.as_deref() == Some(feed::ACCOUNT_ENTRY_ID) {
@@ -247,44 +288,16 @@ impl Plugin {
                                     page: Box::new(feed::build_liked_categories_page()),
                                 }]);
                             }
-                            if folder_id.as_deref() == Some(feed::FAVORITES_FOLDER_ID) {
-                                return Self::begin_favorite_folders(
-                                    host,
-                                    state,
-                                    request_id,
-                                    page.as_deref(),
-                                );
-                            }
                             if let Some(folder) = folder_id.as_deref() {
-                                if let Some(favorite_id) =
-                                    folder.strip_prefix(feed::FAVORITE_ITEM_PREFIX)
-                                {
-                                    if favorite_id.is_empty()
-                                        || !favorite_id.bytes().all(|byte| byte.is_ascii_digit())
-                                    {
-                                        return Ok(vec![source_error(
-                                            request_id,
-                                            "收藏夹 ID 无效",
-                                            SourceErrorKind::Config,
-                                            None,
-                                        )]);
-                                    }
-                                    return Self::begin_personal_list(
-                                        host,
-                                        state,
-                                        request_id,
-                                        ActivityKind::Favorites,
-                                        folder.to_owned(),
-                                        "收藏夹内容",
-                                        page.as_deref(),
-                                    );
-                                }
                                 let activity = match folder {
                                     feed::LIKED_POSTS_FOLDER_ID => {
                                         Some((ActivityKind::LikedPosts, "我的点赞 · 帖子"))
                                     }
                                     feed::LIKED_REVIEWS_FOLDER_ID => {
                                         Some((ActivityKind::LikedReviews, "我的点赞 · 评论"))
+                                    }
+                                    feed::FAVORITES_FOLDER_ID => {
+                                        Some((ActivityKind::Favorites, "我的收藏"))
                                     }
                                     feed::MARK_EYE_FOLDER_ID => {
                                         Some((ActivityKind::MarkEye, "插眼"))
@@ -311,12 +324,20 @@ impl Plugin {
                                     )]);
                                 }
                             }
+                            let selected_tab = feed::normalize_feed_tab(
+                                filters
+                                    .get(feed::FEED_TAB_FILTER_ID)
+                                    .map(String::as_str)
+                                    .or(state.feed_tab.as_deref()),
+                            );
                             if should_reset_recommendation_session(
                                 folder_id.as_deref(),
                                 page.as_deref(),
-                            ) {
+                            ) || state.feed_tab.as_deref() != Some(selected_tab)
+                            {
                                 reset_recommendation_session(state);
                             }
+                            state.feed_tab = Some(selected_tab.to_owned());
                             match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => Self::begin_feed_browse(
                                     host,
@@ -365,7 +386,8 @@ impl Plugin {
                         ..
                     } => {
                         if let Some(media) = state.feed_media.get(&entry_id).cloned() {
-                            Self::record_played_media(host, state, media.clone());
+                            let history_commands =
+                                Self::record_played_media(host, state, media.clone());
                             let kind = match media.kind {
                                 parser::MediaKind::Video => SourceEntryKind::Video,
                                 parser::MediaKind::Image => SourceEntryKind::Photo,
@@ -383,7 +405,7 @@ impl Plugin {
                                 headers: vec![("Referer".into(), media.referer.clone())],
                                 origin_grant: None,
                             });
-                            Ok(vec![
+                            let mut commands = vec![
                                 StreamBuilder::direct_http(resource)
                                     .title(media.title)
                                     .kind(kind)
@@ -393,7 +415,9 @@ impl Plugin {
                                         ..MediaDetails::default()
                                     })
                                     .into_command(request_id),
-                            ])
+                            ];
+                            commands.extend(history_commands);
+                            Ok(commands)
                         } else {
                             let Some(rest) = entry_id.strip_prefix("asset:") else {
                                 return Ok(vec![source_error(
@@ -565,6 +589,7 @@ impl Plugin {
                 }
             }
         }
+        let tab = state.feed_tab.clone().unwrap_or_else(|| "推荐".to_owned());
         if state.guest.is_none() && !state.account_loaded {
             state.account_loaded = true;
             let identity = match feed::random_uuid_and_did(host) {
@@ -600,6 +625,7 @@ impl Plugin {
                     direction: direction.to_owned(),
                     next_cursor,
                     folder_id,
+                    tab: tab.clone(),
                 },
             );
             return Ok(Vec::new());
@@ -624,9 +650,10 @@ impl Plugin {
                 direction,
                 next_cursor,
                 folder_id,
+                &tab,
             );
         }
-        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id)
+        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id, &tab)
     }
 
     fn begin_guest_register<H: Host>(
@@ -637,6 +664,7 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         let timestamp = match feed::timestamp_ms(host) {
             Ok(timestamp) => timestamp,
@@ -661,6 +689,7 @@ impl Plugin {
                 direction: direction.to_owned(),
                 next_cursor,
                 folder_id,
+                tab: tab.to_owned(),
             },
             0,
         )
@@ -807,6 +836,7 @@ impl Plugin {
                     &pending.direction,
                     pending.next_cursor,
                     pending.folder_id,
+                    &pending.tab,
                 );
             }
         }
@@ -819,6 +849,7 @@ impl Plugin {
             &pending.direction,
             pending.next_cursor,
             pending.folder_id,
+            &pending.tab,
         )
     }
 
@@ -829,6 +860,7 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
@@ -879,7 +911,7 @@ impl Plugin {
                 )]);
             }
         };
-        let body = feed::recommend_request_body(&guest, session_id, direction, timestamp);
+        let body = feed::recommend_request_body(&guest, session_id, direction, tab, timestamp);
         Self::begin_encrypted_http(
             host,
             state,
@@ -889,6 +921,7 @@ impl Plugin {
             PendingKind::RecommendFeed {
                 next_cursor,
                 folder_id,
+                tab: tab.to_owned(),
             },
             guest.mid,
         )
@@ -961,8 +994,10 @@ impl Plugin {
                 (
                     "/my/likedposts",
                     json!({
+                        "mid": guest.mid,
                         "offset": offset,
-                        "c_types": [1, 2]
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
                     }),
                 )
             }
@@ -971,24 +1006,14 @@ impl Plugin {
                 ("/user/get_user_like_reviews", json!({"next_cb": next_cb}))
             }
             ActivityKind::Favorites => {
-                let Some(favorite_id) = folder_id
-                    .strip_prefix(feed::FAVORITE_ITEM_PREFIX)
-                    .and_then(|value| value.parse::<u64>().ok())
-                else {
-                    return Ok(vec![source_error(
-                        request_id,
-                        "收藏夹 ID 无效，请返回“我的收藏”重新打开",
-                        SourceErrorKind::Config,
-                        None,
-                    )]);
-                };
-                let timestamp = cursor.get("t").and_then(Value::as_u64).unwrap_or(0);
+                let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
                 (
-                    "/favor/posts",
+                    "/favorites/post/list",
                     json!({
-                        "id": favorite_id,
-                        "t": timestamp,
-                        "c_types": [1, 2]
+                        "next_cb": next_cb,
+                        "mid": guest.mid,
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
                     }),
                 )
             }
@@ -1023,78 +1048,6 @@ impl Plugin {
         )
     }
 
-    fn begin_favorite_folders<H: Host>(
-        host: &mut H,
-        state: &mut WindowState,
-        request_id: Id,
-        requested_cursor: Option<&str>,
-    ) -> Result<Vec<HostCommand>, ErrorCode> {
-        if !state.account_logged_in {
-            return Ok(vec![source_error(
-                request_id,
-                "请先在皮皮搞笑账号面板登录，再查看个人收藏",
-                SourceErrorKind::Config,
-                None,
-            )]);
-        }
-        let Some(guest) = state.guest.as_ref().cloned() else {
-            return Ok(vec![source_error(
-                request_id,
-                "账号会话尚未初始化，请返回推荐列表后重试",
-                SourceErrorKind::Network,
-                None,
-            )]);
-        };
-        if state.crypto.is_none() {
-            match crypto::CryptoSession::new(host) {
-                Ok(session) => state.crypto = Some(session),
-                Err(error) => {
-                    return Ok(vec![source_error(
-                        request_id,
-                        format!("初始化皮皮搞笑加密会话失败：{error:?}"),
-                        SourceErrorKind::Network,
-                        None,
-                    )]);
-                }
-            }
-        }
-        let timestamp = match feed::timestamp_ms(host) {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                return Ok(vec![source_error(
-                    request_id,
-                    format!("读取 Iris 系统时间失败：{error:?}"),
-                    SourceErrorKind::Network,
-                    None,
-                )]);
-            }
-        };
-        let cursor = match favorite_folders_cursor(requested_cursor) {
-            Ok(cursor) => cursor,
-            Err(message) => {
-                return Ok(vec![source_error(
-                    request_id,
-                    message,
-                    SourceErrorKind::Config,
-                    None,
-                )]);
-            }
-        };
-        let body =
-            feed::activity_request_body(&guest, timestamp, json!({"mid": guest.mid, "t": cursor}));
-        Self::begin_encrypted_http(
-            host,
-            state,
-            request_id,
-            &format!("{}/favor/list", feed::API_BASE),
-            body,
-            PendingKind::FavoriteFolders {
-                cursor: requested_cursor.unwrap_or_default().to_owned(),
-            },
-            guest.mid,
-        )
-    }
-
     fn begin_history_browse<H: Host>(
         host: &mut H,
         state: &mut WindowState,
@@ -1112,14 +1065,17 @@ impl Plugin {
                     operation_id,
                     HistoryContinuation {
                         request_id: Some(request_id),
+                        kind: HistoryTaskKind::Read,
                     },
                 );
                 Ok(Vec::new())
             }
             Err(error) => {
-                state.history_loaded = true;
+                // Leave history_loaded false so the next browse/playback can retry.
                 let mut commands = Self::history_page(state, request_id);
-                commands.push(ui::toast(format!("读取 Iris 播放历史失败：{error:?}")));
+                commands.push(ui::toast(format!(
+                    "读取 Iris 播放历史失败，旧记录未覆盖：{error:?}"
+                )));
                 Ok(commands)
             }
         }
@@ -1131,17 +1087,52 @@ impl Plugin {
         result: Value,
         pending: HistoryContinuation,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
-        let raw = completed::<Value>(result).ok().and_then(|value| {
-            value
-                .get("store_value")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-        let mut saved = raw
-            .as_deref()
-            .and_then(|value| iris_plugin_sdk::serde_json::from_str::<Value>(value).ok())
-            .map(|value| feed::history_from_value(&value))
-            .unwrap_or_default();
+        let stored = match completed::<StoreRead>(result) {
+            Ok(stored) => stored,
+            Err(error) => {
+                let mut commands = pending
+                    .request_id
+                    .map(|request_id| Self::history_page(state, request_id))
+                    .unwrap_or_default();
+                commands.push(ui::toast(format!(
+                    "读取 Iris 播放历史失败，原有记录未覆盖：{error:?}"
+                )));
+                return Ok(commands);
+            }
+        };
+
+        let mut saved = if let Some(raw) = stored.store_value {
+            let value = match iris_plugin_sdk::serde_json::from_str::<Value>(&raw) {
+                Ok(value) if value.is_array() => value,
+                _ => {
+                    let mut commands = pending
+                        .request_id
+                        .map(|request_id| Self::history_page(state, request_id))
+                        .unwrap_or_default();
+                    commands.push(ui::toast(
+                        "Iris 播放历史数据格式异常，已保留当前记录且没有覆盖旧数据",
+                    ));
+                    return Ok(commands);
+                }
+            };
+            let restored = feed::history_from_value(&value);
+            if value
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && restored.is_empty())
+            {
+                let mut commands = pending
+                    .request_id
+                    .map(|request_id| Self::history_page(state, request_id))
+                    .unwrap_or_default();
+                commands.push(ui::toast(
+                    "Iris 播放历史记录均无法识别，已保留旧数据且没有覆盖",
+                ));
+                return Ok(commands);
+            }
+            restored
+        } else {
+            Vec::new()
+        };
 
         // Preserve items played during this runtime while merging the saved history.
         let mut merged = std::mem::take(&mut state.play_history);
@@ -1155,21 +1146,52 @@ impl Plugin {
         merged.truncate(100);
         state.play_history = merged;
         state.history_loaded = true;
-        Self::persist_play_history(host, state);
-        match pending.request_id {
-            Some(request_id) => Ok(Self::history_page(state, request_id)),
-            None => Ok(Vec::new()),
+        let mut commands = Self::persist_play_history(host, state);
+        if let Some(request_id) = pending.request_id {
+            let mut page_commands = Self::history_page(state, request_id);
+            page_commands.append(&mut commands);
+            commands = page_commands;
         }
+        Ok(commands)
     }
 
-    fn history_page(state: &WindowState, request_id: Id) -> Vec<HostCommand> {
+    fn complete_history_write(
+        host: &mut impl Host,
+        state: &mut WindowState,
+        result: Value,
+        _pending: HistoryContinuation,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let mut commands = match completed::<StoreWrite>(result) {
+            Ok(write) if write.stored => Vec::new(),
+            Ok(_) => vec![ui::toast("Iris 未能保存皮皮搞笑播放历史")],
+            Err(error) => vec![ui::toast(format!(
+                "保存皮皮搞笑播放历史失败：{error:?}"
+            ))],
+        };
+
+        // Coalesce multiple rapid playback updates into a final write containing
+        // the newest 100 entries. Never let an older snapshot overwrite a newer one.
+        if state.history_write_dirty {
+            state.history_write_dirty = false;
+            commands.extend(Self::persist_play_history(host, state));
+        }
+        Ok(commands)
+    }
+
+    fn history_page(state: &mut WindowState, request_id: Id) -> Vec<HostCommand> {
         let posts = feed::history_as_posts(&state.play_history);
-        let (page, _) = feed::build_personal_page(
+        let (page, cached) = feed::build_personal_page(
             posts,
             None,
             feed::HISTORY_FOLDER_ID.to_owned(),
             "浏览历史 · Iris 播放记录",
         );
+        // History entries use the same generated entry IDs as personal lists.
+        // Keep their media records in the window cache so selecting a history
+        // item can resolve and play it instead of producing an unavailable entry.
+        for (entry_id, media) in cached {
+            state.feed_media.insert(entry_id, media);
+        }
         let mut commands = vec![HostCommand::ProvideSourcePage {
             request_id,
             page: Box::new(page),
@@ -1182,35 +1204,81 @@ impl Plugin {
         commands
     }
 
-    fn record_played_media<H: Host>(host: &mut H, state: &mut WindowState, media: feed::FeedMedia) {
+    fn record_played_media<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        media: feed::FeedMedia,
+    ) -> Vec<HostCommand> {
         state.play_history.retain(|existing| {
             existing.post_id != media.post_id || existing.media_id != media.media_id
         });
         state.play_history.insert(0, media);
         state.play_history.truncate(100);
         if state.history_loaded {
-            Self::persist_play_history(host, state);
-        } else if state.history_pending.is_empty() {
-            // Load and merge the old history before persisting the newly played item;
-            // otherwise the first playback after every Iris restart would be lost.
-            if let Ok(operation_id) = host.submit(&Task::SecretRead {
-                bucket: CredentialBucket::Plugin,
-                key: "pipigx-play-history".into(),
-            }) {
-                state
-                    .history_pending
-                    .insert(operation_id, HistoryContinuation { request_id: None });
+            return Self::persist_play_history(host, state);
+        }
+        if state
+            .history_pending
+            .values()
+            .any(|pending| pending.kind == HistoryTaskKind::Read)
+        {
+            return Vec::new();
+        }
+
+        // Load and merge the old history before persisting the newly played item;
+        // otherwise the first playback after every Iris restart would be lost.
+        match host.submit(&Task::SecretRead {
+            bucket: CredentialBucket::Plugin,
+            key: "pipigx-play-history".into(),
+        }) {
+            Ok(operation_id) => {
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation {
+                        request_id: None,
+                        kind: HistoryTaskKind::Read,
+                    },
+                );
+                Vec::new()
             }
+            Err(error) => vec![ui::toast(format!(
+                "读取 Iris 播放历史失败，本次播放已继续但尚未保存：{error:?}"
+            ))],
         }
     }
 
-    fn persist_play_history<H: Host>(host: &mut H, state: &WindowState) {
+    fn persist_play_history(
+        host: &mut impl Host,
+        state: &mut WindowState,
+    ) -> Vec<HostCommand> {
+        if state
+            .history_pending
+            .values()
+            .any(|pending| pending.kind == HistoryTaskKind::Write)
+        {
+            state.history_write_dirty = true;
+            return Vec::new();
+        }
         let value = feed::history_to_value(&state.play_history).to_string();
-        let _ = host.submit(&Task::SecretWrite {
+        match host.submit(&Task::SecretWrite {
             bucket: CredentialBucket::Plugin,
             key: "pipigx-play-history".into(),
             value: Some(value),
-        });
+        }) {
+            Ok(operation_id) => {
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation {
+                        request_id: None,
+                        kind: HistoryTaskKind::Write,
+                    },
+                );
+                Vec::new()
+            }
+            Err(error) => vec![ui::toast(format!(
+                "保存皮皮搞笑播放历史失败：{error:?}"
+            ))],
+        }
     }
 
     fn begin_encrypted_http<H: Host>(
@@ -1385,7 +1453,14 @@ impl Plugin {
         result: Value,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if let Some(history_pending) = state.history_pending.remove(&operation_id) {
-            return Self::complete_history_read(host, state, result, history_pending);
+            return match history_pending.kind {
+                HistoryTaskKind::Read => {
+                    Self::complete_history_read(host, state, result, history_pending)
+                }
+                HistoryTaskKind::Write => {
+                    Self::complete_history_write(host, state, result, history_pending)
+                }
+            };
         }
         if let Some(secret_pending) = state.secret_pending.remove(&operation_id) {
             return Self::complete_secret_read(host, state, result, secret_pending);
@@ -1529,7 +1604,6 @@ impl Plugin {
             PendingKind::GuestRegister { .. }
                 | PendingKind::RecommendFeed { .. }
                 | PendingKind::PasswordLogin { .. }
-                | PendingKind::FavoriteFolders { .. }
                 | PendingKind::PersonalList { .. }
         );
         let response_bytes = if encrypted {
@@ -1577,6 +1651,7 @@ impl Plugin {
                 direction,
                 next_cursor,
                 folder_id,
+                tab,
             } => {
                 let guest = match feed::parse_guest_response(&value, identity) {
                     Ok(guest) => guest,
@@ -1599,6 +1674,7 @@ impl Plugin {
                     &direction,
                     next_cursor,
                     folder_id,
+                    &tab,
                 )
             }
             PendingKind::PasswordLogin { identity } => {
@@ -1633,6 +1709,7 @@ impl Plugin {
             PendingKind::RecommendFeed {
                 next_cursor,
                 folder_id,
+                tab,
             } => {
                 let posts = match parser::parse_recommend_response(&value) {
                     Ok(posts) => posts,
@@ -1648,8 +1725,13 @@ impl Plugin {
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
-                let (page, cached) =
-                    feed::build_feed_page(posts, next_cursor, folder_id, state.account_logged_in);
+                let (page, cached) = feed::build_feed_page(
+                    posts,
+                    next_cursor,
+                    folder_id,
+                    state.account_logged_in,
+                    &tab,
+                );
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
                 }
@@ -1664,33 +1746,6 @@ impl Plugin {
                     request_id: pending.request_id,
                     page: Box::new(page),
                 }])
-            }
-            PendingKind::FavoriteFolders { cursor } => {
-                let (folders, more, timestamp) = match feed::parse_favorite_folders_response(&value)
-                {
-                    Ok(result) => result,
-                    Err(message) => {
-                        return Ok(vec![pending_error(
-                            pending.request_id,
-                            false,
-                            message,
-                            SourceErrorKind::NotFound,
-                        )]);
-                    }
-                };
-                let current = favorite_folders_cursor(Some(&cursor)).unwrap_or(0);
-                let next_cursor = (more && timestamp > current)
-                    .then(|| json!({"kind":"favorite_folders","t":timestamp}).to_string());
-                let no_items = folders.is_empty();
-                let page = feed::build_favorite_folders_page(folders, next_cursor);
-                let mut commands = vec![HostCommand::ProvideSourcePage {
-                    request_id: pending.request_id,
-                    page: Box::new(page),
-                }];
-                if no_items {
-                    commands.push(ui::toast("这个账号暂时没有收藏夹"));
-                }
-                Ok(commands)
             }
             PendingKind::PersonalList {
                 kind,
@@ -1745,10 +1800,18 @@ impl Plugin {
                         }
                     }
                     ActivityKind::Favorites => {
-                        let current = cursor_value.get("t").and_then(Value::as_u64).unwrap_or(0);
-                        let timestamp = response_u64(&value, "t").unwrap_or(0);
-                        (more && timestamp > current)
-                            .then(|| json!({"kind": "favorites", "t": timestamp}).to_string())
+                        let next_cb = response_string(&value, "next_cb").unwrap_or_default();
+                        if more && !next_cb.is_empty() {
+                            Some(
+                                json!({
+                                    "kind": "favorites",
+                                    "next_cb": next_cb
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            None
+                        }
                     }
                     ActivityKind::MarkEye => {
                         let next_cb = response_string(&value, "next_cb").unwrap_or_default();
@@ -1839,7 +1902,7 @@ impl Plugin {
                     kind: item.kind,
                     referer: referer.clone(),
                 };
-                Self::record_played_media(host, state, history_item);
+                let history_commands = Self::record_played_media(host, state, history_item);
                 let resource = RemoteResource {
                     url: item.url.clone(),
                     headers: vec![
@@ -1863,13 +1926,15 @@ impl Plugin {
                 } else {
                     parser::sanitize_source_text(&post.text, 1024, true)
                 };
-                Ok(vec![
+                let mut commands = vec![
                     StreamBuilder::direct_http(resource)
                         .title(title)
                         .kind(kind)
                         .details(details)
                         .into_command(pending.request_id),
-                ])
+                ];
+                commands.extend(history_commands);
+                Ok(commands)
             }
             PendingKind::BrowseShare {
                 referer,
@@ -1887,7 +1952,7 @@ impl Plugin {
                         )]);
                     }
                 };
-                let page = build_share_page(&post, &post_id, mid.as_deref(), &referer);
+                let page = build_share_page(state, &post, &post_id, mid.as_deref(), &referer);
                 Ok(vec![HostCommand::ProvideSourcePage {
                     request_id: pending.request_id,
                     page: Box::new(page),
@@ -1917,25 +1982,6 @@ fn activity_cursor(raw: Option<&str>, kind: ActivityKind) -> Result<Value, &'sta
         return Err("个人列表分页游标与当前列表不匹配");
     }
     Ok(value)
-}
-
-fn favorite_folders_cursor(raw: Option<&str>) -> Result<u64, &'static str> {
-    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
-        return Ok(0);
-    };
-    let value: Value =
-        iris_plugin_sdk::serde_json::from_str(raw).map_err(|_| "收藏夹分页游标无效")?;
-    if value.get("kind").and_then(Value::as_str) != Some("favorite_folders") {
-        return Err("收藏夹分页游标与当前列表不匹配");
-    }
-    Ok(value
-        .get("t")
-        .and_then(|value| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
-        })
-        .unwrap_or(0))
 }
 
 fn response_value<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
@@ -2069,6 +2115,7 @@ fn build_prompt_page_with_hint(hint: &str) -> SourcePage {
 }
 
 fn build_share_page(
+    state: &mut WindowState,
     post: &parser::ParsedPost,
     post_id: &str,
     mid: Option<&str>,
@@ -2110,10 +2157,32 @@ fn build_share_page(
             ),
         };
         let thumb = media.cover.as_deref().unwrap_or(&media.url);
+        let entry_id = format!("asset:{post_id}:{}:{}:{index}", mid.unwrap_or(""), media.id);
+        let media_title = if description.is_empty() {
+            format!("皮皮搞笑 · {post_id}")
+        } else {
+            parser::sanitize_source_text(&description, 900, true)
+        };
+        let actions = if media.kind == parser::MediaKind::Video {
+            vec![
+                EntryActionSpec {
+                    id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+                    label: "复制视频直链".to_owned(),
+                    icon: Some("share".to_owned()),
+                },
+                EntryActionSpec {
+                    id: feed::SHARE_POST_ACTION_ID.to_owned(),
+                    label: "复制原帖链接".to_owned(),
+                    icon: Some("link".to_owned()),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
         entries.push(SourceEntry {
             playback_id: None,
             details: None,
-            id: format!("asset:{post_id}:{}:{}:{index}", mid.unwrap_or(""), media.id),
+            id: entry_id.clone(),
             name,
             kind,
             size: None,
@@ -2129,9 +2198,24 @@ fn build_share_page(
             badge: Some(badge.to_owned()),
             description: (!description.is_empty()).then(|| description.clone()),
             watched_ratio: None,
-            actions: Vec::new(),
+            actions,
             playable_folder: false,
         });
+        state.feed_media.insert(
+            entry_id,
+            feed::FeedMedia {
+                post_id: post_id.to_owned(),
+                media_id: media.id.clone(),
+                index,
+                url: media.url.clone(),
+                cover: media.cover.clone(),
+                title: media_title,
+                description: description.clone(),
+                author: author.clone(),
+                kind: media.kind,
+                referer: referer.to_owned(),
+            },
+        );
     }
     SourcePage {
         siblings: Vec::new(),
@@ -2158,7 +2242,7 @@ iris_plugin_sdk::export_typed_plugin!(Plugin, |plugin, event| {
 mod tests {
     use super::{
         build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
-        favorite_folders_cursor, share_request_body,
+        share_request_body,
     };
     use crate::feed;
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
@@ -2166,23 +2250,6 @@ mod tests {
         api::SourceEntryKind,
         serde_json::{self, Value},
     };
-
-    #[test]
-    fn parses_favorite_folder_cursors_and_rejects_other_list_tokens() {
-        assert_eq!(favorite_folders_cursor(None), Ok(0));
-        assert_eq!(
-            favorite_folders_cursor(Some(r#"{"kind":"favorite_folders","t":987}"#)),
-            Ok(987)
-        );
-        assert_eq!(
-            favorite_folders_cursor(Some(r#"{"kind":"favorites","t":987}"#)),
-            Err("收藏夹分页游标与当前列表不匹配")
-        );
-        assert_eq!(
-            favorite_folders_cursor(Some("not-json")),
-            Err("收藏夹分页游标无效")
-        );
-    }
 
     #[test]
     fn first_playback_loads_existing_history_before_persisting_new_item() {
@@ -2207,11 +2274,13 @@ mod tests {
             referer: "https://h5.ippzone.com/pp/post/123".to_owned(),
         };
 
-        super::Plugin::record_played_media(&mut host, &mut state, media);
+        let record_commands = super::Plugin::record_played_media(&mut host, &mut state, media);
+        assert!(record_commands.is_empty());
         assert_eq!(state.play_history.len(), 1);
         assert!(!state.history_loaded);
 
         let (read_operation, read_task) = host.pop();
+        assert!(state.history_pending.remove(&read_operation).is_some());
         assert!(matches!(
             read_task,
             Task::SecretRead {
@@ -2224,7 +2293,10 @@ mod tests {
             &mut host,
             &mut state,
             json!({"ok":{"store_value":null,"revision":null}}),
-            super::HistoryContinuation { request_id: None },
+            super::HistoryContinuation {
+                request_id: None,
+                kind: super::HistoryTaskKind::Read,
+            },
         )
         .unwrap();
         assert!(commands.is_empty());
@@ -2232,7 +2304,8 @@ mod tests {
         assert_eq!(state.play_history.len(), 1);
         assert_eq!(state.play_history[0].post_id, "123");
 
-        let (_write_operation, write_task) = host.pop();
+        let (write_operation, write_task) = host.pop();
+        assert!(state.history_pending.remove(&write_operation).is_some());
         assert!(matches!(
             write_task,
             Task::SecretWrite {
@@ -2243,7 +2316,67 @@ mod tests {
                 && value.as_deref().is_some_and(|raw| raw.contains(r#""post_id":"123""#))
                 && value.as_deref().is_some_and(|raw| raw.contains(r#""media_id":"9001""#))
         ));
-        let _ = read_operation;
+        let write_commands = super::Plugin::complete_history_write(
+            &mut host,
+            &mut state,
+            json!({"ok":{"stored":true,"revision":null}}),
+            super::HistoryContinuation {
+                request_id: None,
+                kind: super::HistoryTaskKind::Write,
+            },
+        )
+        .unwrap();
+        assert!(write_commands.is_empty());
+        assert!(state.history_pending.is_empty());
+        let _ = (read_operation, write_operation);
+    }
+
+    #[test]
+    fn failed_or_corrupt_history_reads_never_overwrite_saved_records() {
+        use iris_plugin_sdk::{serde_json::json, testing::MockHost};
+
+        for result in [
+            json!({"error":{"code":-1,"message":"secret read denied"}}),
+            json!({"ok":{"store_value":"not valid json","revision":null}}),
+            json!({"ok":{"store_value":"{}","revision":null}}),
+        ] {
+            let mut host = MockHost::default();
+            let mut state = super::WindowState::default();
+            let media = feed::FeedMedia {
+                post_id: "123".to_owned(),
+                media_id: "9001".to_owned(),
+                index: 0,
+                url: "https://video03.szsttkj.com/video/test.mp4".to_owned(),
+                cover: None,
+                title: "测试视频".to_owned(),
+                description: "测试视频".to_owned(),
+                author: None,
+                kind: MediaKind::Video,
+                referer: "https://h5.ippzone.com/pp/post/123".to_owned(),
+            };
+            let commands = super::Plugin::record_played_media(&mut host, &mut state, media);
+            assert!(commands.is_empty());
+            let (read_operation, _read_task) = host.pop();
+            assert!(state.history_pending.remove(&read_operation).is_some());
+
+            let commands = super::Plugin::complete_history_read(
+                &mut host,
+                &mut state,
+                result,
+                super::HistoryContinuation {
+                    request_id: None,
+                    kind: super::HistoryTaskKind::Read,
+                },
+            )
+            .unwrap();
+            assert!(!commands.is_empty(), "a history read failure should be visible");
+            assert!(!state.history_loaded, "failed reads must remain retryable");
+            assert_eq!(state.play_history.len(), 1);
+            assert!(
+                host.pop_task().is_none(),
+                "a failed history read must not submit a destructive empty write"
+            );
+        }
     }
 
     #[test]
@@ -2437,7 +2570,66 @@ mod tests {
                     && page.entries[5].kind == SourceEntryKind::Video
                     && page.entries[6].kind == SourceEntryKind::Photo)));
 
+        let share_video = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:123:9001:0".to_owned(),
+            action_id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+        };
+        let share_commands =
+            dispatch_event(&mut plugin, &mut host, scoped(window, generation, share_video));
+        assert!(matches!(
+            share_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://video03.szsttkj.com/video/test.mp4"
+        ));
+
         let window_id = Id(window);
+        {
+            let state = plugin.windows.get_mut(&window_id).unwrap();
+            let media = state
+                .feed_media
+                .get("feed:123:9001:0")
+                .cloned()
+                .unwrap();
+            state
+                .feed_media
+                .insert("asset:123:42:9001:0".to_owned(), media);
+        }
+        let share_source_action = HostEvent::SourceEntryAction {
+            source_id: super::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "asset:123:42:9001:0".to_owned(),
+            action_id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+        };
+        let share_source_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, share_source_action),
+        );
+        assert!(matches!(
+            share_source_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://video03.szsttkj.com/video/test.mp4"
+        ));
+
+        let copy_original_post = HostEvent::SourceEntryAction {
+            source_id: super::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "asset:123:42:9001:0".to_owned(),
+            action_id: feed::SHARE_POST_ACTION_ID.to_owned(),
+        };
+        let original_post_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, copy_original_post),
+        );
+        assert!(matches!(
+            original_post_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://h5.ippzone.com/pp/post/123"
+        ));
+
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
@@ -2463,7 +2655,7 @@ mod tests {
             folder_id: None,
             page: None,
             query: None,
-            filters: Default::default(),
+            filters: [(feed::FEED_TAB_FILTER_ID.to_owned(), "视频".to_owned())].into(),
         };
         let commands = dispatch_event(
             &mut plugin,
@@ -2475,6 +2667,7 @@ mod tests {
         assert!(matches!(task, Task::HttpStart { url, .. } if url.contains("/index/recommend")));
         let state = plugin.windows.get(&window_id).unwrap();
         assert!(state.feed_session_id.is_some());
+        assert_eq!(state.feed_tab.as_deref(), Some("视频"));
         assert_eq!(
             feed::recommend_page_request(state.feed_cursor.as_deref()).unwrap(),
             ("up", "down:1".to_owned())
@@ -2566,7 +2759,9 @@ mod tests {
                 },
             ],
         };
+        let mut state = super::WindowState::default();
         let page = build_share_page(
+            &mut state,
             &post,
             "123",
             Some("42"),
@@ -2577,7 +2772,15 @@ mod tests {
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[0].id, "asset:123:42:9001:0");
+        assert_eq!(page.entries[0].actions.len(), 2);
+        assert_eq!(page.entries[0].actions[0].id, feed::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(page.entries[0].actions[1].id, feed::SHARE_POST_ACTION_ID);
+        assert!(page.entries[1].actions.is_empty());
         assert_eq!(page.entries[2].id, "asset:123:42:9003:2");
+        assert_eq!(
+            state.feed_media.get("asset:123:42:9001:0").map(|media| media.url.as_str()),
+            Some("https://cdn.ippzone.com/video/test.mp4")
+        );
     }
 
     #[test]

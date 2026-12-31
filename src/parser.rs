@@ -25,6 +25,23 @@ pub struct ParsedPost {
     pub media: Vec<MediaItem>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedComment {
+    pub id: String,
+    pub author: Option<String>,
+    pub text: String,
+    pub parent_id: Option<String>,
+    pub reply_count: usize,
+    pub media: Vec<MediaItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedCommentPage {
+    pub comments: Vec<ParsedComment>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
 /// Remove characters rejected by Iris' text validators and keep a UTF-8 byte budget.
 /// `single_line` is used for media titles and creator names; descriptions
 /// may retain line feeds and tabs, but never carriage returns or bidi controls.
@@ -414,6 +431,9 @@ pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
         .or_else(|| raw.get("list").and_then(Value::as_array))
         .is_some_and(Vec::is_empty)
     {
+        if let Some(message) = api_error(raw) {
+            return Err(message);
+        }
         return Ok(Vec::new());
     }
     let mut candidates = Vec::new();
@@ -444,8 +464,13 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
         return;
     };
 
+    // The current Android API represents "videos" as an object keyed by media ID,
+    // not necessarily as an array. Accept both shapes or video-only favorites are
+    // silently discarded before the normal media parser sees them.
     let has_media_fields = object.get("imgs").is_some_and(Value::is_array)
-        || object.get("videos").is_some_and(Value::is_array);
+        || object.get("videos").is_some_and(|videos| {
+            videos.is_array() || videos.is_object()
+        });
     let has_identity = ["id", "_id", "pid", "post_id"]
         .iter()
         .any(|key| object.contains_key(*key));
@@ -465,6 +490,213 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
             }
         }
     }
+}
+
+/// Parse the first-level comment list returned by /review/reviewsV2.
+/// The Android 2.99.425 client models this response as {list, more, next_cb}.
+pub fn parse_review_response(raw: &Value) -> Result<ParsedCommentPage, String> {
+    parse_comment_page(raw, "next_cb")
+}
+
+/// Parse a comment-detail or child-reply page returned by /review/sub_reviews_v3
+/// or /review/flat_sub_reviews. These responses use an offset cursor.
+pub fn parse_comment_detail_response(raw: &Value) -> Result<ParsedCommentPage, String> {
+    parse_comment_page(raw, "offset")
+}
+
+fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPage, String> {
+    let list = raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "评论接口没有返回 list 数组".to_owned()))?;
+
+    if list.is_empty() {
+        if let Some(message) = api_error(raw) {
+            return Err(message);
+        }
+    }
+
+    let mut comments = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("_id"))
+            .or_else(|| item.get("rid"))
+            .map(value_as_id)
+            .unwrap_or_default();
+        if id.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !seen.insert(id.clone())
+        {
+            continue;
+        }
+
+        let text = item
+            .get("review")
+            .or_else(|| item.get("content"))
+            .or_else(|| item.get("text"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 8192, false))
+            .unwrap_or_default();
+        let author = item
+            .get("mname")
+            .or_else(|| item.pointer("/member/name"))
+            .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/user/name"))
+            .or_else(|| item.pointer("/user/nickname"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty());
+
+        let imgs = item.get("imgs").and_then(Value::as_array);
+        let videos = item.get("videos").or_else(|| item.get("svideos"));
+        let mut media = Vec::new();
+        if let Some(imgs) = imgs {
+            for (index, img) in imgs.iter().enumerate() {
+                let media_id = img
+                    .get("id")
+                    .or_else(|| img.get("media_id"))
+                    .or_else(|| img.get("image_id"))
+                    .map(value_as_id)
+                    .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+                    .unwrap_or_else(|| format!("{id}{index:03}"));
+                let is_video = img.get("video").is_some_and(|value| {
+                    value.as_bool() == Some(true)
+                        || value.as_i64() == Some(1)
+                        || value.as_str() == Some("1")
+                        || value.is_object()
+                }) || img
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("video"));
+
+                if is_video {
+                    let Some(video) = video_for_id(videos, &media_id) else {
+                        continue;
+                    };
+                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str));
+                    let Some(url) = url.and_then(|value| normalize_feed_media_url(value).ok()) else {
+                        continue;
+                    };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|values| values.first())
+                        .and_then(Value::as_str)
+                        .and_then(|value| normalize_feed_media_url(value).ok())
+                        .or_else(|| cover_url(&media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id,
+                        url,
+                        cover,
+                    });
+                } else if let Some(url) = image_url(img, &media_id)
+                    .and_then(|value| normalize_feed_media_url(&value).ok())
+                {
+                    media.push(MediaItem {
+                        kind: MediaKind::Image,
+                        id: media_id,
+                        url,
+                        cover: None,
+                    });
+                }
+            }
+        }
+
+        // Some comments expose their video-only payload without an accompanying imgs array.
+        if media.is_empty() {
+            if let Some(video_map) = videos.and_then(Value::as_object) {
+                for (media_id, video) in video_map {
+                    if media_id.is_empty() {
+                        continue;
+                    }
+                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+                        .and_then(|value| normalize_feed_media_url(value).ok());
+                    let Some(url) = url else { continue };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|values| values.first())
+                        .and_then(Value::as_str)
+                        .and_then(|value| normalize_feed_media_url(value).ok())
+                        .or_else(|| cover_url(media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id.clone(),
+                        url,
+                        cover,
+                    });
+                }
+            }
+        }
+
+        let parent_id = item
+            .get("prid")
+            .or_else(|| item.get("psid"))
+            .or_else(|| item.get("parent_id"))
+            .map(value_as_id)
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()));
+        let reply_count = item
+            .get("subreviewcnt")
+            .or_else(|| item.get("reply_count"))
+            .or_else(|| item.get("reply_num"))
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+            })
+            .unwrap_or_else(|| {
+                item.get("reply_reviews")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len() as u64)
+                    .unwrap_or(0)
+            }) as usize;
+
+        comments.push(ParsedComment {
+            id,
+            author,
+            text,
+            parent_id,
+            reply_count,
+            media,
+        });
+    }
+
+    let root = raw.get("data").filter(|value| value.is_object()).unwrap_or(raw);
+    let has_more = root.get("more").is_some_and(|value| {
+        value.as_bool() == Some(true)
+            || value.as_i64().is_some_and(|number| number > 0)
+            || value
+                .as_str()
+                .is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+    });
+    let next_cursor = root
+        .get(cursor_field)
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_i64().map(|number| number.to_string()))
+                .or_else(|| value.as_u64().map(|number| number.to_string()))
+        })
+        .filter(|value| !value.is_empty() && value != "0");
+
+    Ok(ParsedCommentPage {
+        comments,
+        next_cursor,
+        has_more,
+    })
 }
 
 fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
@@ -558,6 +790,41 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
                             cover: None,
                         });
                     }
+                }
+            }
+        }
+
+        // Some personal-list responses omit "imgs" entirely and return
+        // video metadata only in the "videos" object keyed by media ID.
+        // The normal post parser must still expose those clips as playable items.
+        if media.is_empty() {
+            if let Some(video_map) = videos.and_then(Value::as_object) {
+                for (media_id, video) in video_map {
+                    if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
+                        continue;
+                    }
+                    let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| {
+                            video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str)
+                        })
+                        .and_then(|raw| normalize_feed_media_url(raw).ok());
+                    let Some(url) = url else { continue };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|items| items.first())
+                        .and_then(Value::as_str)
+                        .and_then(|raw| normalize_feed_media_url(raw).ok())
+                        .or_else(|| cover_url(media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id.clone(),
+                        url,
+                        cover,
+                    });
                 }
             }
         }
@@ -756,9 +1023,71 @@ mod tests {
     }
 
     #[test]
+    fn parses_video_only_activity_posts_when_videos_is_an_object() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639843",
+                    "content": "只有 videos 对象的视频收藏",
+                    "videos": {
+                        "2540185756": {
+                            "urlsrc": "https://video03.szsttkj.com/video/video-only-favorite.mp4"
+                        }
+                    }
+                }],
+                "more": 0
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639843");
+        assert_eq!(posts[0].media.len(), 1);
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
     fn empty_personal_activity_list_is_a_valid_empty_result() {
         let data = json!({ "ret": 1, "data": { "list": [], "more": 0 } });
         assert!(super::parse_activity_response(&data).unwrap().is_empty());
+    }
+
+    #[test]
+    fn empty_personal_activity_list_surfaces_server_error_instead_of_hiding_it() {
+        let data = json!({
+            "ret": 0,
+            "data": { "list": [], "more": 0 },
+            "msg": "请先登录后查看收藏内容"
+        });
+        assert_eq!(
+            super::parse_activity_response(&data).unwrap_err(),
+            "请先登录后查看收藏内容"
+        );
+    }
+
+    #[test]
+    fn parses_current_favorites_post_list_response() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639842",
+                    "content": "收藏的视频",
+                    "imgs": [{ "id": "2540185755", "video": 1 }],
+                    "videos": {
+                        "2540185755": {
+                            "urlsrc": "https://video03.szsttkj.com/video/favorite-test.mp4"
+                        }
+                    }
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
     }
 
     #[test]
@@ -891,6 +1220,124 @@ mod tests {
             parse_share_response(&data, "123").unwrap_err(),
             "帖子不存在"
         );
+    }
+
+    #[test]
+    fn parses_post_review_list_with_author_media_and_next_cursor() {
+        let data = json!({
+            "ret": 1,
+            "list": [{
+                "id": 71001,
+                "mid": 8281,
+                "mname": "评论作者",
+                "review": "评论里的图片和视频",
+                "prid": 70000,
+                "subreviewcnt": 3,
+                "imgs": [
+                    {
+                        "id": 81001,
+                        "url": "https://file.ippzone.com/comment/81001.jpg"
+                    },
+                    {
+                        "id": 81002,
+                        "video": 1
+                    }
+                ],
+                "videos": {
+                    "81002": {
+                        "urlsrc": "https://video03.szsttkj.com/comment/81002.mp4",
+                        "cover_urls": ["https://file.ippzone.com/comment/81002-cover.jpg"]
+                    }
+                }
+            }],
+            "more": 1,
+            "next_cb": "cursor-comment-page-2",
+            "pre_rid": 71001
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-comment-page-2"));
+        assert!(page.has_more);
+        let comment = &page.comments[0];
+        assert_eq!(comment.id, "71001");
+        assert_eq!(comment.author.as_deref(), Some("评论作者"));
+        assert_eq!(comment.text, "评论里的图片和视频");
+        assert_eq!(comment.parent_id.as_deref(), Some("70000"));
+        assert_eq!(comment.reply_count, 3);
+        assert_eq!(comment.media.len(), 2);
+        assert_eq!(comment.media[0].kind, MediaKind::Image);
+        assert_eq!(
+            comment.media[0].url,
+            "https://file.ippzone.com/comment/81001.jpg"
+        );
+        assert_eq!(comment.media[1].kind, MediaKind::Video);
+        assert_eq!(
+            comment.media[1].url,
+            "https://video03.szsttkj.com/comment/81002.mp4"
+        );
+    }
+
+    #[test]
+    fn parses_comment_detail_reply_page_with_offset_and_nested_reply_count() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": 71002,
+                    "mid": 8282,
+                    "mname": "回复作者",
+                    "review": "这是对评论的回复",
+                    "prid": 71001,
+                    "psid": 71001,
+                    "subreviewcnt": 0,
+                    "imgs": []
+                }],
+                "more": 1,
+                "offset": 20,
+                "child_reviews": {}
+            }
+        });
+
+        let page = super::parse_comment_detail_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].author.as_deref(), Some("回复作者"));
+        assert_eq!(page.comments[0].parent_id.as_deref(), Some("71001"));
+        assert_eq!(page.next_cursor.as_deref(), Some("20"));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn accepts_empty_comment_page_and_surfaces_comment_api_errors() {
+        let empty = json!({"ret": 1, "data": {"list": [], "more": 0, "next_cb": ""}});
+        let page = super::parse_review_response(&empty).unwrap();
+        assert!(page.comments.is_empty());
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+
+        let error = json!({"ret": 0, "msg": "帖子已删除"});
+        assert_eq!(
+            super::parse_review_response(&error).unwrap_err(),
+            "帖子已删除"
+        );
+    }
+
+    #[test]
+    fn rejects_untrusted_comment_media_urls() {
+        let data = json!({
+            "list": [{
+                "id": 71003,
+                "review": "不可信媒体",
+                "imgs": [{
+                    "id": 81003,
+                    "url": "https://attacker.example/fake.jpg"
+                }]
+            }],
+            "more": 0
+        });
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert!(page.comments[0].media.is_empty());
     }
 
     #[test]
