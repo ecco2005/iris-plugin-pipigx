@@ -58,6 +58,126 @@ pub struct FeedMedia {
     pub referer: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FavoriteFolder {
+    pub id: String,
+    pub name: String,
+    pub post_count: u64,
+}
+
+/// Parse the official /favor/list response. The Android client stores
+/// favorites in user-created folders, so the folder ID is required before
+/// requesting the posts inside it.
+pub fn parse_favorite_folders_response(
+    raw: &Value,
+) -> Result<(Vec<FavoriteFolder>, bool, u64), String> {
+    let list = raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .ok_or_else(|| {
+            raw.get("msg")
+                .or_else(|| raw.pointer("/data/msg"))
+                .and_then(Value::as_str)
+                .filter(|message| !message.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| "收藏夹接口没有返回收藏夹列表".to_owned())
+        })?;
+
+    let mut folders = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in list {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("fid"))
+            .or_else(|| item.get("folder_id"))
+            .map(|value| {
+                value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())
+            })
+            .unwrap_or_default();
+        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) || !seen.insert(id.clone()) {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .map(|value| crate::parser::sanitize_source_text(value, 160, true))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("收藏夹 {id}"));
+        let post_count = item
+            .get("post_count")
+            .or_else(|| item.get("count"))
+            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse::<u64>().ok()))
+            .unwrap_or(0);
+        folders.push(FavoriteFolder { id, name, post_count });
+    }
+
+    let response_value = |key: &str| {
+        raw.get(key).or_else(|| raw.pointer(&format!("/data/{key}")))
+    };
+    let more = response_value("more").is_some_and(|value| {
+        value.as_bool() == Some(true)
+            || value.as_i64().is_some_and(|number| number > 0)
+            || value.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+    });
+    let timestamp = response_value("t")
+        .and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+        })
+        .unwrap_or(0);
+
+    Ok((folders, more, timestamp))
+}
+
+/// Show the real favorite folders returned by /favor/list. Each folder is
+/// opened separately and its numeric ID is passed to /favor/posts.
+pub fn build_favorite_folders_page(
+    folders: Vec<FavoriteFolder>,
+    next_cursor: Option<String>,
+) -> SourcePage {
+    let entries = folders
+        .into_iter()
+        .map(|folder| SourceEntry {
+            playback_id: None,
+            details: None,
+            id: format!("{FAVORITE_ITEM_PREFIX}{}", folder.id),
+            name: folder.name,
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: Some(format!("{} 条收藏内容", folder.post_count)),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some("收藏夹".to_owned()),
+            description: Some("进入这个收藏夹，查看其中的视频和图片。".to_owned()),
+            watched_ratio: None,
+            actions: Vec::new(),
+            playable_folder: false,
+        })
+        .collect();
+    SourcePage {
+        siblings: Vec::new(),
+        revision: None,
+        source_id: SOURCE_ID.to_owned(),
+        folder_id: Some(FAVORITES_FOLDER_ID.to_owned()),
+        parent_id: None,
+        title: "我的收藏夹".to_owned(),
+        entries,
+        next_page: next_cursor,
+        authenticated: true,
+        auth_hint: None,
+        filters: Vec::new(),
+        breadcrumbs: vec![BreadcrumbItem {
+            folder_id: None,
+            label: "皮皮搞笑 · 推荐".to_owned(),
+        }],
+    }
+}
+
 /// Build an authenticated request body using the same device/account metadata
 /// as the native Android client. Endpoint-specific fields are added separately.
 pub fn activity_request_body(guest: &GuestIdentity, timestamp: u64, extra: Value) -> String {
@@ -762,6 +882,59 @@ mod tests {
         api::SourceEntryKind,
         serde_json::{self, json},
     };
+
+    #[test]
+    fn parses_official_favorite_folders_and_preserves_folder_ids() {
+        let response = json!({
+            "ret": 1,
+            "data": {
+                "list": [
+                    {"id": 27, "name": "搞笑收藏", "post_count": 12},
+                    {"id": "28", "name": "音乐", "post_count": "3"},
+                    {"id": "bad", "name": "无效收藏夹", "post_count": 1}
+                ],
+                "more": 1,
+                "t": 987654
+            }
+        });
+        let (folders, more, timestamp) =
+            super::parse_favorite_folders_response(&response).unwrap();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].id, "27");
+        assert_eq!(folders[0].name, "搞笑收藏");
+        assert_eq!(folders[0].post_count, 12);
+        assert_eq!(folders[1].id, "28");
+        assert_eq!(folders[1].post_count, 3);
+        assert!(more);
+        assert_eq!(timestamp, 987654);
+
+        let page = super::build_favorite_folders_page(
+            folders,
+            Some(r#"{"kind":"favorite_folders","t":987654}"#.to_owned()),
+        );
+        assert_eq!(page.title, "我的收藏夹");
+        assert_eq!(page.folder_id.as_deref(), Some(super::FAVORITES_FOLDER_ID));
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(
+            page.entries[0].id,
+            format!("{}27", super::FAVORITE_ITEM_PREFIX)
+        );
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert_eq!(
+            page.next_page.as_deref(),
+            Some(r#"{"kind":"favorite_folders","t":987654}"#)
+        );
+    }
+
+    #[test]
+    fn parses_an_empty_official_favorite_folder_list() {
+        let (folders, more, timestamp) =
+            super::parse_favorite_folders_response(&json!({"list": [], "more": 0, "t": 0}))
+                .unwrap();
+        assert!(folders.is_empty());
+        assert!(!more);
+        assert_eq!(timestamp, 0);
+    }
 
     #[test]
     fn timestamp_uses_the_iris_host_unix_clock() {
