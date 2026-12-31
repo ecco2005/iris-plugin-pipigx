@@ -297,3 +297,33 @@ jobs:
             printed+=1
             if printed>50: break
           PY
+
+
+      - name: Inspect native liked-post and liked-review API wrappers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("/tmp/pipigx-src/sources")
+          exact=[
+            "l7/a.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/me/post/LikedReviewListModel.java",
+            "cn/xiaochuankeji/zuiyouLite/ui/me/post/FragmentLikedReview.java",
+          ]
+          for rel in exact:
+            p=root/rel
+            print("\\n===== "+rel+" =====")
+            if p.exists():
+              for i,line in enumerate(p.read_text(errors="replace").splitlines()[:500],1):
+                print(f"{i}: {line[:500]}")
+            else: print("NOT_FOUND")
+          print("\\n===== LIKED POST TAB / MODEL CLASSES =====")
+          for p in sorted(root.rglob("*.java")):
+            name=p.name.lower()
+            if ("liked" in name or "mylike" in name) and ("post" in name or "review" in name or "listmodel" in name):
+              print("\\n--- "+str(p.relative_to(root))+" ---")
+              lines=p.read_text(errors="replace").splitlines()
+              for i,line in enumerate(lines[:320],1):
+                print(f"{i}: {line[:500]}")
+          PY
