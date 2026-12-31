@@ -688,8 +688,8 @@ pub fn build_feed_page(
             personal_folder_entry(
                 FAVORITES_FOLDER_ID,
                 "我的收藏",
-                "你收藏的收藏夹",
-                "先读取账号收藏夹列表，再进入某个收藏夹查看帖子中的视频和图片。",
+                "你收藏过的帖子",
+                "读取皮皮搞笑账号收藏过的视频和图片。",
             ),
             personal_folder_entry(
                 HISTORY_FOLDER_ID,
