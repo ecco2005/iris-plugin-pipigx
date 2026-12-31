@@ -2613,6 +2613,23 @@ mod tests {
                 if text == "https://video03.szsttkj.com/video/test.mp4"
         ));
 
+        let copy_original_post = HostEvent::SourceEntryAction {
+            source_id: super::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "asset:123:42:9001:0".to_owned(),
+            action_id: feed::SHARE_POST_ACTION_ID.to_owned(),
+        };
+        let original_post_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, copy_original_post),
+        );
+        assert!(matches!(
+            original_post_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://h5.ippzone.com/pp/post/123"
+        ));
+
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
