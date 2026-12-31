@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use iris_plugin_sdk::{
-    api::v2::source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
-    api::{RemoteResource, SourceEntryKind},
+    api::v2::source::{
+        BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourceFilter, SourcePage,
+    },
+    api::{RemoteResource, SelectOption, SourceEntryKind},
     client::Host,
     serde_json::{Value, json},
 };
@@ -14,6 +16,20 @@ use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
+pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
+pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
+
+pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("关注") => "关注",
+        Some("图文") => "图文",
+        Some("视频") => "视频",
+        Some("直播") => "直播",
+        Some("皮友拍") => "皮友拍",
+        Some("播单") => "播单",
+        _ => "推荐",
+    }
+}
 pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
@@ -424,12 +440,13 @@ pub fn recommend_request_body(
     guest: &GuestIdentity,
     session_id: &str,
     direction: &str,
+    tab: &str,
     timestamp: u64,
 ) -> String {
     json!({
         "filter": "all",
         "auto": 0,
-        "tab": "推荐",
+        "tab": tab,
         "direction": direction,
         "c_types": [211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27],
         "audio": 1,
@@ -487,6 +504,7 @@ pub fn build_feed_page(
     next_cursor: String,
     folder_id: Option<String>,
     account_logged_in: bool,
+    tab: &str,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     // Keep account management beside refresh on the first row. Iris renders
     // SourceEntry actions as row-level hover buttons; a separate synthetic folder
@@ -662,14 +680,30 @@ pub fn build_feed_page(
         source_id: SOURCE_ID.to_owned(),
         folder_id: folder_id.clone(),
         parent_id: None,
-        title: "皮皮搞笑 · 推荐".to_owned(),
+        title: format!("皮皮搞笑 · {tab}"),
         entries,
         // Pipi's recommendation endpoint advances using direction=down while
         // keeping the same session_id for the entire feed session.
         next_page: Some(next_cursor),
         authenticated: true,
         auth_hint: None,
-        filters: Vec::new(),
+        filters: if folder_id.is_none() || folder_id.as_deref() == Some(REFRESH_FOLDER_ID) {
+            vec![SourceFilter {
+                id: FEED_TAB_FILTER_ID.to_owned(),
+                label: "分类".to_owned(),
+                options: FEED_TABS
+                    .iter()
+                    .map(|value| SelectOption {
+                        value: (*value).to_owned(),
+                        label: (*value).to_owned(),
+                    })
+                    .collect(),
+                selected: Some(tab.to_owned()),
+                required: true,
+            }]
+        } else {
+            Vec::new()
+        },
         breadcrumbs: folder_id
             .as_ref()
             .map(|_| {
