@@ -1,0 +1,57 @@
+name: Inspect PipiGaoxiao APK API strings
+
+on:
+  push:
+    branches:
+      - tools/inspect-pipigx-apk
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Download the APK supplied for development
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-delay 4 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
+            --output /tmp/pipigx.apk
+          echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
+          sha256sum /tmp/pipigx.apk
+          unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*\\.dex|AndroidManifest.xml' | head -30
+
+      - name: Decompile APK with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            'https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip' \
+            --output /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          /tmp/jadx/bin/jadx --no-res --show-bad-code -d /tmp/pipigx-src /tmp/pipigx.apk \
+            >/tmp/jadx.out 2>/tmp/jadx.err
+          echo "JADX_DECOMPILE_COMPLETE"
+          tail -20 /tmp/jadx.err || true
+
+      - name: Extract comment, review and media API references
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== PIPIGX / IPPZONE URLS ==='
+          grep -RniE 'https?://[^"[:space:]]*(ippzone|pipigx)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | head -250 || true
+          echo '=== COMMENT / REVIEW / REPLY API PATHS ==='
+          grep -RniE '["/](comment|comments|review|reviews|reply|replies|discuss|discussion)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | head -350 || true
+          echo '=== HTTP ANNOTATIONS AROUND COMMENT METHODS ==='
+          grep -RniE '(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl|addPathSegment).{0,160}(comment|review|reply)|(comment|review|reply).{0,160}(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl)' /tmp/pipigx-src/sources \
+            | head -250 || true
+          echo '=== APP PACKAGE AND VERSION ==='
+          grep -RniE 'versionName|versionCode|cn\\.xiaochuankeji\\.zuiyouLite' /tmp/pipigx-src/resources /tmp/pipigx-src/sources \
+            | head -50 || true
