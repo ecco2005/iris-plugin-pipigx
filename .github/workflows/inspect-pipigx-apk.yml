@@ -22,7 +22,15 @@ jobs:
             --output /tmp/pipigx.apk
           echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
           sha256sum /tmp/pipigx.apk
-          unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*\\.dex|AndroidManifest.xml' | head -30
+          file /tmp/pipigx.apk
+          unzip -l /tmp/pipigx.apk | head -80
+          unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*[.]dex|AndroidManifest.xml|/lib/.*[.]so' | head -60 || true
+
+      - name: Install Java 17 for JADX
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Decompile APK with JADX
         shell: bash
@@ -34,10 +42,23 @@ jobs:
           mkdir -p /tmp/jadx
           unzip -q /tmp/jadx.zip -d /tmp/jadx
           chmod +x /tmp/jadx/bin/jadx
-          /tmp/jadx/bin/jadx --no-res --show-bad-code -d /tmp/pipigx-src /tmp/pipigx.apk \
+          java -version
+          set +e
+          /tmp/jadx/bin/jadx --no-res --threads-count 4 -d /tmp/pipigx-src /tmp/pipigx.apk \
             >/tmp/jadx.out 2>/tmp/jadx.err
+          jadx_status=$?
+          set -e
+          echo "JADX_EXIT_CODE=$jadx_status"
+          echo '=== JADX STDERR (tail) ==='
+          tail -80 /tmp/jadx.err || true
+          echo '=== JADX STDOUT (tail) ==='
+          tail -40 /tmp/jadx.out || true
+          if [ "$jadx_status" -ne 0 ]; then
+            echo '=== APK ZIP ENTRIES ==='
+            unzip -l /tmp/pipigx.apk | head -120
+            exit "$jadx_status"
+          fi
           echo "JADX_DECOMPILE_COMPLETE"
-          tail -20 /tmp/jadx.err || true
 
       - name: Extract comment, review and media API references
         shell: bash
