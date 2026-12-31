@@ -129,10 +129,10 @@ pub fn history_from_value(value: &Value) -> Vec<FeedMedia> {
             {
                 return None;
             }
-            let url = item.get("url")?.as_str()?.to_owned();
-            if !url.starts_with("https://") {
-                return None;
-            }
+            let url = item
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|raw| crate::parser::normalize_feed_media_url(raw).ok())?;
             let kind = match item.get("kind")?.as_str()? {
                 "video" => MediaKind::Video,
                 "image" => MediaKind::Image,
@@ -153,12 +153,16 @@ pub fn history_from_value(value: &Value) -> Vec<FeedMedia> {
                 .and_then(Value::as_str)
                 .map(|v| crate::parser::sanitize_source_text(v, 256, true))
                 .filter(|v| !v.is_empty());
+            let cover = item
+                .get("cover")
+                .and_then(Value::as_str)
+                .and_then(|raw| crate::parser::normalize_feed_media_url(raw).ok());
             Some(FeedMedia {
                 post_id: post_id.clone(),
                 media_id,
                 index: item.get("index").and_then(Value::as_u64).unwrap_or(0) as usize,
                 url,
-                cover: item.get("cover").and_then(Value::as_str).map(str::to_owned),
+                cover,
                 title,
                 description,
                 author,
@@ -702,14 +706,15 @@ fn personal_folder_entry(
 /// Build a content-only page for likes, favorites, mark-eye items or local history.
 pub fn build_personal_page(
     posts: Vec<ParsedPost>,
-    next_cursor: String,
+    next_cursor: Option<String>,
     folder_id: String,
     title: &str,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     let (mut page, cached) =
-        build_feed_page(posts, next_cursor, Some(folder_id), true);
+        build_feed_page(posts, next_cursor.clone().unwrap_or_default(), Some(folder_id), true);
     page.entries.retain(|entry| entry.id != REFRESH_FOLDER_ID);
     page.title = title.to_owned();
+    page.next_page = next_cursor;
     (page, cached)
 }
 
