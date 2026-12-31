@@ -1223,6 +1223,124 @@ mod tests {
     }
 
     #[test]
+    fn parses_post_review_list_with_author_media_and_next_cursor() {
+        let data = json!({
+            "ret": 1,
+            "list": [{
+                "id": 71001,
+                "mid": 8281,
+                "mname": "评论作者",
+                "review": "评论里的图片和视频",
+                "prid": 70000,
+                "subreviewcnt": 3,
+                "imgs": [
+                    {
+                        "id": 81001,
+                        "url": "https://file.ippzone.com/comment/81001.jpg"
+                    },
+                    {
+                        "id": 81002,
+                        "video": 1
+                    }
+                ],
+                "videos": {
+                    "81002": {
+                        "urlsrc": "https://video03.szsttkj.com/comment/81002.mp4",
+                        "cover_urls": ["https://file.ippzone.com/comment/81002-cover.jpg"]
+                    }
+                }
+            }],
+            "more": 1,
+            "next_cb": "cursor-comment-page-2",
+            "pre_rid": 71001
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.next_cursor.as_deref(), Some("cursor-comment-page-2"));
+        assert!(page.has_more);
+        let comment = &page.comments[0];
+        assert_eq!(comment.id, "71001");
+        assert_eq!(comment.author.as_deref(), Some("评论作者"));
+        assert_eq!(comment.text, "评论里的图片和视频");
+        assert_eq!(comment.parent_id.as_deref(), Some("70000"));
+        assert_eq!(comment.reply_count, 3);
+        assert_eq!(comment.media.len(), 2);
+        assert_eq!(comment.media[0].kind, MediaKind::Image);
+        assert_eq!(
+            comment.media[0].url,
+            "https://file.ippzone.com/comment/81001.jpg"
+        );
+        assert_eq!(comment.media[1].kind, MediaKind::Video);
+        assert_eq!(
+            comment.media[1].url,
+            "https://video03.szsttkj.com/comment/81002.mp4"
+        );
+    }
+
+    #[test]
+    fn parses_comment_detail_reply_page_with_offset_and_nested_reply_count() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": 71002,
+                    "mid": 8282,
+                    "mname": "回复作者",
+                    "review": "这是对评论的回复",
+                    "prid": 71001,
+                    "psid": 71001,
+                    "subreviewcnt": 0,
+                    "imgs": []
+                }],
+                "more": 1,
+                "offset": 20,
+                "child_reviews": {}
+            }
+        });
+
+        let page = super::parse_comment_detail_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].author.as_deref(), Some("回复作者"));
+        assert_eq!(page.comments[0].parent_id.as_deref(), Some("71001"));
+        assert_eq!(page.next_cursor.as_deref(), Some("20"));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn accepts_empty_comment_page_and_surfaces_comment_api_errors() {
+        let empty = json!({"ret": 1, "data": {"list": [], "more": 0, "next_cb": ""}});
+        let page = super::parse_review_response(&empty).unwrap();
+        assert!(page.comments.is_empty());
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+
+        let error = json!({"ret": 0, "msg": "帖子已删除"});
+        assert_eq!(
+            super::parse_review_response(&error).unwrap_err(),
+            "帖子已删除"
+        );
+    }
+
+    #[test]
+    fn rejects_untrusted_comment_media_urls() {
+        let data = json!({
+            "list": [{
+                "id": 71003,
+                "review": "不可信媒体",
+                "imgs": [{
+                    "id": 81003,
+                    "url": "https://attacker.example/fake.jpg"
+                }]
+            }],
+            "more": 0
+        });
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert!(page.comments[0].media.is_empty());
+    }
+
+    #[test]
     fn rejects_mismatched_post_id() {
         let data = json!({
             "data": { "post": {
