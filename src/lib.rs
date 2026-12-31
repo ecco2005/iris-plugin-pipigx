@@ -190,6 +190,30 @@ impl Plugin {
                     } if source_id == feed::SOURCE_ID && action_id == feed::ACCOUNT_ACTION_ID => {
                         Ok(vec![Self::account_modal(state)])
                     }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        entry_id,
+                        ..
+                    } if source_id == feed::SOURCE_ID
+                        && action_id == feed::SHARE_VIDEO_ACTION_ID =>
+                    {
+                        if let Some(media) = state.feed_media.get(&entry_id) {
+                            let share_text = if media.kind == parser::MediaKind::Video
+                                && !media.url.trim().is_empty()
+                            {
+                                media.url.clone()
+                            } else {
+                                media.referer.clone()
+                            };
+                            Ok(vec![
+                                HostCommand::CopyToClipboard { text: share_text },
+                                ui::toast("已复制视频地址"),
+                            ])
+                        } else {
+                            Ok(vec![ui::toast("视频地址已失效，请刷新列表后重试")])
+                        }
+                    }
                     HostEvent::ModalSubmit { id, values, action } if id == ACCOUNT_MODAL_ID => {
                         match action.as_deref() {
                             Some("logout") => Self::logout_account(host, state),
