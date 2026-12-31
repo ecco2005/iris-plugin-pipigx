@@ -208,10 +208,14 @@ impl Plugin {
                         entry_id,
                         ..
                     } if (source_id == feed::SOURCE_ID || source_id == SOURCE_ID)
-                        && action_id == feed::SHARE_VIDEO_ACTION_ID =>
+                        && (action_id == feed::SHARE_VIDEO_ACTION_ID
+                            || action_id == feed::SHARE_POST_ACTION_ID) =>
                     {
                         if let Some(media) = state.feed_media.get(&entry_id) {
-                            let share_text = if media.kind == parser::MediaKind::Video
+                            let is_post_link = action_id == feed::SHARE_POST_ACTION_ID;
+                            let share_text = if is_post_link {
+                                media.referer.clone()
+                            } else if media.kind == parser::MediaKind::Video
                                 && !media.url.trim().is_empty()
                             {
                                 media.url.clone()
@@ -220,10 +224,14 @@ impl Plugin {
                             };
                             Ok(vec![
                                 HostCommand::CopyToClipboard { text: share_text },
-                                ui::toast("已复制视频地址"),
+                                ui::toast(if is_post_link {
+                                    "已复制原帖链接；直链无法播放时可使用此链接"
+                                } else {
+                                    "已复制视频直链"
+                                }),
                             ])
                         } else {
-                            Ok(vec![ui::toast("视频地址已失效，请刷新列表后重试")])
+                            Ok(vec![ui::toast("分享链接已失效，请刷新列表后重试")])
                         }
                     }
                     HostEvent::ModalSubmit { id, values, action } if id == ACCOUNT_MODAL_ID => {
@@ -2156,11 +2164,18 @@ fn build_share_page(
             parser::sanitize_source_text(&description, 900, true)
         };
         let actions = if media.kind == parser::MediaKind::Video {
-            vec![EntryActionSpec {
-                id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
-                label: "分享视频地址".to_owned(),
-                icon: Some("share".to_owned()),
-            }]
+            vec![
+                EntryActionSpec {
+                    id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+                    label: "复制视频直链".to_owned(),
+                    icon: Some("share".to_owned()),
+                },
+                EntryActionSpec {
+                    id: feed::SHARE_POST_ACTION_ID.to_owned(),
+                    label: "复制原帖链接".to_owned(),
+                    icon: Some("link".to_owned()),
+                },
+            ]
         } else {
             Vec::new()
         };
@@ -2740,8 +2755,9 @@ mod tests {
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[0].id, "asset:123:42:9001:0");
-        assert_eq!(page.entries[0].actions.len(), 1);
+        assert_eq!(page.entries[0].actions.len(), 2);
         assert_eq!(page.entries[0].actions[0].id, feed::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(page.entries[0].actions[1].id, feed::SHARE_POST_ACTION_ID);
         assert!(page.entries[1].actions.is_empty());
         assert_eq!(page.entries[2].id, "asset:123:42:9003:2");
         assert_eq!(
