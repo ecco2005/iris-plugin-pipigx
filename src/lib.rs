@@ -1073,17 +1073,38 @@ impl Plugin {
         result: Value,
         pending: HistoryContinuation,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
-        let raw = completed::<Value>(result).ok().and_then(|value| {
-            value
-                .get("store_value")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-        let mut saved = raw
-            .as_deref()
-            .and_then(|value| iris_plugin_sdk::serde_json::from_str::<Value>(value).ok())
-            .map(|value| feed::history_from_value(&value))
-            .unwrap_or_default();
+        let stored = match completed::<StoreRead>(result) {
+            Ok(stored) => stored,
+            Err(error) => {
+                let mut commands = pending
+                    .request_id
+                    .map(|request_id| Self::history_page(state, request_id))
+                    .unwrap_or_default();
+                commands.push(ui::toast(format!(
+                    "读取 Iris 播放历史失败，原有记录未覆盖：{error:?}"
+                )));
+                return Ok(commands);
+            }
+        };
+
+        let mut saved = if let Some(raw) = stored.store_value {
+            let value = match iris_plugin_sdk::serde_json::from_str::<Value>(&raw) {
+                Ok(value) if value.is_array() => value,
+                _ => {
+                    let mut commands = pending
+                        .request_id
+                        .map(|request_id| Self::history_page(state, request_id))
+                        .unwrap_or_default();
+                    commands.push(ui::toast(
+                        "Iris 播放历史数据格式异常，已保留当前记录且没有覆盖旧数据",
+                    ));
+                    return Ok(commands);
+                }
+            };
+            feed::history_from_value(&value)
+        } else {
+            Vec::new()
+        };
 
         // Preserve items played during this runtime while merging the saved history.
         let mut merged = std::mem::take(&mut state.play_history);
@@ -1097,11 +1118,36 @@ impl Plugin {
         merged.truncate(100);
         state.play_history = merged;
         state.history_loaded = true;
-        Self::persist_play_history(host, state);
-        match pending.request_id {
-            Some(request_id) => Ok(Self::history_page(state, request_id)),
-            None => Ok(Vec::new()),
+        let mut commands = Self::persist_play_history(host, state);
+        if let Some(request_id) = pending.request_id {
+            let mut page_commands = Self::history_page(state, request_id);
+            page_commands.append(&mut commands);
+            commands = page_commands;
         }
+        Ok(commands)
+    }
+
+    fn complete_history_write(
+        host: &mut impl Host,
+        state: &mut WindowState,
+        result: Value,
+        _pending: HistoryContinuation,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let mut commands = match completed::<StoreWrite>(result) {
+            Ok(write) if write.stored => Vec::new(),
+            Ok(_) => vec![ui::toast("Iris 未能保存皮皮搞笑播放历史")],
+            Err(error) => vec![ui::toast(format!(
+                "保存皮皮搞笑播放历史失败：{error:?}"
+            ))],
+        };
+
+        // Coalesce multiple rapid playback updates into a final write containing
+        // the newest 100 entries. Never let an older snapshot overwrite a newer one.
+        if state.history_write_dirty {
+            state.history_write_dirty = false;
+            commands.extend(Self::persist_play_history(host, state));
+        }
+        Ok(commands)
     }
 
     fn history_page(state: &mut WindowState, request_id: Id) -> Vec<HostCommand> {
@@ -1130,35 +1176,81 @@ impl Plugin {
         commands
     }
 
-    fn record_played_media<H: Host>(host: &mut H, state: &mut WindowState, media: feed::FeedMedia) {
+    fn record_played_media<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        media: feed::FeedMedia,
+    ) -> Vec<HostCommand> {
         state.play_history.retain(|existing| {
             existing.post_id != media.post_id || existing.media_id != media.media_id
         });
         state.play_history.insert(0, media);
         state.play_history.truncate(100);
         if state.history_loaded {
-            Self::persist_play_history(host, state);
-        } else if state.history_pending.is_empty() {
-            // Load and merge the old history before persisting the newly played item;
-            // otherwise the first playback after every Iris restart would be lost.
-            if let Ok(operation_id) = host.submit(&Task::SecretRead {
-                bucket: CredentialBucket::Plugin,
-                key: "pipigx-play-history".into(),
-            }) {
-                state
-                    .history_pending
-                    .insert(operation_id, HistoryContinuation { request_id: None });
+            return Self::persist_play_history(host, state);
+        }
+        if state
+            .history_pending
+            .values()
+            .any(|pending| pending.kind == HistoryTaskKind::Read)
+        {
+            return Vec::new();
+        }
+
+        // Load and merge the old history before persisting the newly played item;
+        // otherwise the first playback after every Iris restart would be lost.
+        match host.submit(&Task::SecretRead {
+            bucket: CredentialBucket::Plugin,
+            key: "pipigx-play-history".into(),
+        }) {
+            Ok(operation_id) => {
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation {
+                        request_id: None,
+                        kind: HistoryTaskKind::Read,
+                    },
+                );
+                Vec::new()
             }
+            Err(error) => vec![ui::toast(format!(
+                "读取 Iris 播放历史失败，本次播放已继续但尚未保存：{error:?}"
+            ))],
         }
     }
 
-    fn persist_play_history<H: Host>(host: &mut H, state: &WindowState) {
+    fn persist_play_history(
+        host: &mut impl Host,
+        state: &mut WindowState,
+    ) -> Vec<HostCommand> {
+        if state
+            .history_pending
+            .values()
+            .any(|pending| pending.kind == HistoryTaskKind::Write)
+        {
+            state.history_write_dirty = true;
+            return Vec::new();
+        }
         let value = feed::history_to_value(&state.play_history).to_string();
-        let _ = host.submit(&Task::SecretWrite {
+        match host.submit(&Task::SecretWrite {
             bucket: CredentialBucket::Plugin,
             key: "pipigx-play-history".into(),
             value: Some(value),
-        });
+        }) {
+            Ok(operation_id) => {
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation {
+                        request_id: None,
+                        kind: HistoryTaskKind::Write,
+                    },
+                );
+                Vec::new()
+            }
+            Err(error) => vec![ui::toast(format!(
+                "保存皮皮搞笑播放历史失败：{error:?}"
+            ))],
+        }
     }
 
     fn begin_encrypted_http<H: Host>(
