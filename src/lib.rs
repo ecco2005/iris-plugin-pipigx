@@ -848,6 +848,237 @@ impl Plugin {
         )
     }
 
+    fn begin_personal_list<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        kind: ActivityKind,
+        folder_id: String,
+        title: &str,
+        requested_cursor: Option<&str>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if !state.account_logged_in {
+            return Ok(vec![source_error(
+                request_id,
+                "请先在皮皮搞笑账号面板登录，再查看个人列表",
+                SourceErrorKind::Config,
+                None,
+            )]);
+        }
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                request_id,
+                "账号会话尚未初始化，请返回推荐列表后重试",
+                SourceErrorKind::Network,
+                None,
+            )]);
+        };
+        if state.crypto.is_none() {
+            match crypto::CryptoSession::new(host) {
+                Ok(session) => state.crypto = Some(session),
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("初始化皮皮搞笑加密会话失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
+            }
+        }
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(timestamp) => timestamp,
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取 Iris 系统时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
+        };
+
+        let cursor = match activity_cursor(requested_cursor, kind) {
+            Ok(cursor) => cursor,
+            Err(message) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    message,
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            }
+        };
+        let (endpoint, extra) = match kind {
+            ActivityKind::Liked => {
+                let offset = cursor
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                (
+                    "/my/likedposts",
+                    json!({
+                        "mid": guest.mid,
+                        "offset": offset,
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
+                    }),
+                )
+            }
+            ActivityKind::Favorites => {
+                let next_cb = cursor
+                    .get("next_cb")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                (
+                    "/favorites/post/list",
+                    json!({
+                        "next_cb": next_cb,
+                        "mid": guest.mid,
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
+                    }),
+                )
+            }
+            ActivityKind::MarkEye => {
+                let next_cb = cursor
+                    .get("next_cb")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let sort = cursor.get("sort").and_then(Value::as_str).unwrap_or("");
+                (
+                    "/user_mark/mark_list",
+                    json!({
+                        "next_cb": next_cb,
+                        "sort": sort,
+                        "next": 0
+                    }),
+                )
+            }
+        };
+        let body = feed::activity_request_body(&guest, timestamp, extra);
+        Self::begin_encrypted_http(
+            host,
+            state,
+            request_id,
+            &format!("{}{endpoint}", feed::API_BASE),
+            body,
+            PendingKind::PersonalList {
+                kind,
+                folder_id,
+                title: title.to_owned(),
+                cursor: requested_cursor.unwrap_or_default().to_owned(),
+            },
+            guest.mid,
+        )
+    }
+
+    fn begin_history_browse<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if state.history_loaded {
+            return Ok(Self::history_page(state, request_id));
+        }
+        match host.submit(&Task::SecretRead {
+            bucket: CredentialBucket::Plugin,
+            key: "pipigx-play-history".into(),
+        }) {
+            Ok(operation_id) => {
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation { request_id },
+                );
+                Ok(Vec::new())
+            }
+            Err(error) => {
+                state.history_loaded = true;
+                let mut commands = Self::history_page(state, request_id);
+                commands.push(ui::toast(format!(
+                    "读取 Iris 播放历史失败：{error:?}"
+                )));
+                Ok(commands)
+            }
+        }
+    }
+
+    fn complete_history_read<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        result: Value,
+        pending: HistoryContinuation,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let raw = completed::<Value>(result).ok().and_then(|value| {
+            value
+                .get("store_value")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        let mut saved = raw
+            .as_deref()
+            .and_then(|value| iris_plugin_sdk::serde_json::from_str::<Value>(value).ok())
+            .map(|value| feed::history_from_value(&value))
+            .unwrap_or_default();
+
+        // Preserve items played during this runtime while merging the saved history.
+        let mut merged = std::mem::take(&mut state.play_history);
+        for item in saved.drain(..) {
+            if !merged.iter().any(|existing| {
+                existing.post_id == item.post_id && existing.media_id == item.media_id
+            }) {
+                merged.push(item);
+            }
+        }
+        merged.truncate(100);
+        state.play_history = merged;
+        state.history_loaded = true;
+        Self::persist_play_history(host, state);
+        Ok(Self::history_page(state, pending.request_id))
+    }
+
+    fn history_page(state: &WindowState, request_id: Id) -> Vec<HostCommand> {
+        let posts = feed::history_as_posts(&state.play_history);
+        let (page, _) = feed::build_personal_page(
+            posts,
+            None,
+            feed::HISTORY_FOLDER_ID.to_owned(),
+            "浏览历史 · Iris 播放记录",
+        );
+        let mut commands = vec![HostCommand::ProvideSourcePage {
+            request_id,
+            page: Box::new(page),
+        }];
+        if state.play_history.is_empty() {
+            commands.push(ui::toast("暂无 Iris 播放历史；播放过的视频和图片会自动记录在这里"));
+        }
+        commands
+    }
+
+    fn record_played_media<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        media: feed::FeedMedia,
+    ) {
+        state.play_history.retain(|existing| {
+            existing.post_id != media.post_id || existing.media_id != media.media_id
+        });
+        state.play_history.insert(0, media);
+        state.play_history.truncate(100);
+        if state.history_loaded {
+            Self::persist_play_history(host, state);
+        }
+    }
+
+    fn persist_play_history<H: Host>(host: &mut H, state: &WindowState) {
+        let value = feed::history_to_value(&state.play_history).to_string();
+        let _ = host.submit(&Task::SecretWrite {
+            bucket: CredentialBucket::Plugin,
+            key: "pipigx-play-history".into(),
+            value: Some(value),
+        });
+    }
+
     fn begin_encrypted_http<H: Host>(
         host: &mut H,
         state: &mut WindowState,
