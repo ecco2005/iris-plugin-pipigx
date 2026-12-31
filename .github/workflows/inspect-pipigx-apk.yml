@@ -53,17 +53,37 @@ jobs:
           tail -80 /tmp/jadx.err || true
           echo '=== JADX STDOUT (tail) ==='
           tail -40 /tmp/jadx.out || true
-          if [ "$jadx_status" -ne 0 ]; then
-            echo '=== APK ZIP ENTRIES ==='
-            unzip -l /tmp/pipigx.apk | head -120
+          if [ "$jadx_status" -ne 0 ] && [ ! -d /tmp/pipigx-src/sources ]; then
+            echo 'JADX failed without producing a source tree'
             exit "$jadx_status"
           fi
-          echo "JADX_DECOMPILE_COMPLETE"
+          echo "JADX_PARTIAL_OR_COMPLETE_SOURCE_TREE=$(find /tmp/pipigx-src/sources -type f -name '*.java' | wc -l)"
+          echo "JADX_DECOMPILE_STEP_FINISHED_WITH_CODE=$jadx_status"
 
       - name: Extract comment, review and media API references
         shell: bash
         run: |
           set -euo pipefail
+          echo '=== RAW DEX STRINGS: IPPZONE / PIPIGX / COMMENT ==='
+          while IFS= read -r dex; do
+            unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 \
+              | grep -Ei 'ippzone|pipigx|comment|review|reply|discuss|/ppapi/|/user/' \
+              | sed -n '1,600p' || true
+          done < <(unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex
+          grep -RniE 'https?://[^"[:space:]]*(ippzone|pipigx)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | head -250 || true
+          echo '=== COMMENT / REVIEW / REPLY API PATHS ==='
+          grep -RniE '["/](comment|comments|review|reviews|reply|replies|discuss|discussion)[^"[:space:]]*' /tmp/pipigx-src/sources \
+            | head -350 || true
+          echo '=== HTTP ANNOTATIONS AROUND COMMENT METHODS ==='
+          grep -RniE '(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl|addPathSegment).{0,160}(comment|review|reply)|(comment|review|reply).{0,160}(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl)' /tmp/pipigx-src/sources \
+            | head -250 || true
+          echo '=== APP PACKAGE AND VERSION ==='
+          grep -RniE 'versionName|versionCode|cn\\.xiaochuankeji\\.zuiyouLite' /tmp/pipigx-src/resources /tmp/pipigx-src/sources \
+            | head -50 || true
+)
+          echo '=== DECOMPILED SOURCE COUNTS ==='
+          find /tmp/pipigx-src/sources -type f -name '*.java' | wc -l
           echo '=== PIPIGX / IPPZONE URLS ==='
           grep -RniE 'https?://[^"[:space:]]*(ippzone|pipigx)[^"[:space:]]*' /tmp/pipigx-src/sources \
             | head -250 || true
