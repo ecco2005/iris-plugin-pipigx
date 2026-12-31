@@ -1,0 +1,57 @@
+name: Quick scan Pipi activity endpoints
+on:
+  push:
+    branches: [analysis/pipi-auth-endpoints]
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Download current official Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! curl --fail --location --retry 1 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 90 \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' -o /tmp/pipigx.apk; then
+            rm -f /tmp/pipigx.apk
+            curl --fail --location --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 300 \
+              -H 'Referer: https://www.32r.com/app/133725.html' -A 'Mozilla/5.0' \
+              'https://api.32r.com/down/133725' -o /tmp/pipigx.apk
+          fi
+          unzip -tq /tmp/pipigx.apk
+      - name: Extract activity API path strings from DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import re
+          apk=Path("/tmp/pipigx.apk")
+          paths=set()
+          candidates=set()
+          pattern=re.compile(rb'(?<![A-Za-z0-9])/[A-Za-z0-9_./{}-]{2,100}')
+          terms=re.compile(r'(?i)(like|liked|attitude|favorite|favourite|collect|collection|star|history|browse|view|record|eye|watch|mark|trace|footprint|my/|user/|post/|feed|recommend|subscribe)')
+          chinese=re.compile(rb'(?:\\xe6\\xb5\\x8f\\xe8\\xa7\\x88|\\xe5\\x8e\\x86\\xe5\\x8f\\xb2|\\xe6\\x94\\xb6\\xe8\\x97\\x8f|\\xe7\\x82\\xb9\\xe8\\xb5\\x9e|\\xe6\\x8f\\x92\\xe7\\x9c\\xbc)')
+          with ZipFile(apk) as z:
+            dex_names=[n for n in z.namelist() if re.fullmatch(r'classes(?:\\d+)?\\.dex',Path(n).name)]
+            print("DEX files:",", ".join(dex_names))
+            for name in dex_names:
+              data=z.read(name)
+              for m in pattern.finditer(data):
+                s=m.group().decode("ascii","ignore")
+                if terms.search(s):
+                  paths.add(s)
+              for m in re.finditer(rb'[ -~]{3,100}',data):
+                raw=m.group().decode("ascii","ignore")
+                if terms.search(raw):
+                  candidates.add(raw[:160])
+          print("\\n===== PATH STRINGS MATCHING PERSONAL ACTIVITY TERMS =====")
+          for s in sorted(paths):
+            print(s)
+          print("\\n===== RELATED ASCII STRINGS =====")
+          for s in sorted(candidates):
+            print(s)
+          PY
