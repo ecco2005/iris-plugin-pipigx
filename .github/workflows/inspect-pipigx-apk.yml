@@ -74,6 +74,38 @@ jobs:
           fi
           echo "JADX_DECOMPILE_STEP_FINISHED_WITH_CODE=$jadx_status"
 
+      - name: Print exact comment request and media model sections
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for spec in \
+            "$SRC/api/comment/CommentService.java:1:60" \
+            "$SRC/api/post/PostDetailService.java:1:65" \
+            "$SRC/json/post/PostReviewListJson.java:1:80" \
+            "$SRC/json/comment/CommentDetailJson.java:1:100" \
+            "$SRC/json/comment/CommentListJson.java:1:100" \
+            "$SRC/json/comment/CommentChildData.java:1:100" \
+            "$SRC/ui/postdetail/comment/CommentDetailModel.java:175:265" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:34:90" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:570:644"; do
+            file="${spec%:*}"
+            range="${spec##*:}"
+            start="${range%:*}"
+            end="${range#*:}"
+            echo "=== SOURCE $file LINES $start-$end ==="
+            sed -n "${start},${end}p" "$file" | grep -v '@Metadata' || true
+          done
+          echo '=== MAIN COMMENT ACTIVITY MODEL/REQUEST CALLS ==='
+          grep -nE 'PostDetailViewModel|firstPagePostReviewListJson|nextCB|\.o0\(|\.f\(|commentList|initData|request|load|review' \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java" | grep -v '@Metadata' | sed -n '1,220p'
+          echo '=== COMMENT BEAN MEDIA SERIALIZED FIELDS ==='
+          grep -nE '@SerializedName|public .* (reviewContent|serverImages|video|audio|commentId|postId|mid|nickName|replyReviews|subReviews|localReview|parentCommentId|secondLevelCommentId)' \
+            "$SRC/data/CommentBean.java" | sed -n '1,220p'
+          echo '=== COMMENT MEDIA IMAGE/VIDEO MODEL ==='
+          grep -RniE 'class ServerImageBean|class VideoBean|@SerializedName\("(url|urlsrc|urlext|h5url|video|server_images|imgs|images)"\)' \
+            "$SRC/data" "$SRC/json" | sed -n '1,200p' || true
+
       - name: Trace post comment models to the network API
         shell: bash
         run: |
