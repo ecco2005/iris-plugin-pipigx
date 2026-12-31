@@ -196,7 +196,7 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 3);
+  assert.equal(page.entries.length, 7);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
@@ -205,8 +205,17 @@ async function main() {
     { id: 'manage_pipigx_account', label: '登录 / 切换皮皮账号', icon: 'info' },
   ]);
   assert.match(page.entries[0].subtitle, /悬停本行可登录皮皮账号/);
-  assert.equal(page.entries[1].kind, 'video');
-  assert.equal(page.entries[2].kind, 'photo');
+  assert.deepEqual(
+    page.entries.slice(1, 5).map(entry => entry.id),
+    [
+      '__pipigx_my_likes__',
+      '__pipigx_my_favorites__',
+      '__pipigx_play_history__',
+      '__pipigx_mark_eye__',
+    ],
+  );
+  assert.equal(page.entries[5].kind, 'video');
+  assert.equal(page.entries[6].kind, 'photo');
   assert.equal(page.next_page, 'down:1');
 
   // The account action is a second button on the always-present refresh row.
