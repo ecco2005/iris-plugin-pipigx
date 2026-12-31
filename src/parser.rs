@@ -414,6 +414,9 @@ pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
         .or_else(|| raw.get("list").and_then(Value::as_array))
         .is_some_and(Vec::is_empty)
     {
+        if let Some(message) = api_error(raw) {
+            return Err(message);
+        }
         return Ok(Vec::new());
     }
     let mut candidates = Vec::new();
@@ -759,6 +762,44 @@ mod tests {
     fn empty_personal_activity_list_is_a_valid_empty_result() {
         let data = json!({ "ret": 1, "data": { "list": [], "more": 0 } });
         assert!(super::parse_activity_response(&data).unwrap().is_empty());
+    }
+
+    #[test]
+    fn empty_personal_activity_list_surfaces_server_error_instead_of_hiding_it() {
+        let data = json!({
+            "ret": 0,
+            "data": { "list": [], "more": 0 },
+            "msg": "请先登录后查看收藏内容"
+        });
+        assert_eq!(
+            super::parse_activity_response(&data).unwrap_err(),
+            "请先登录后查看收藏内容"
+        );
+    }
+
+    #[test]
+    fn parses_current_favorites_post_list_response() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639842",
+                    "content": "收藏的视频",
+                    "imgs": [{ "id": "2540185755", "video": 1 }],
+                    "videos": {
+                        "2540185755": {
+                            "urlsrc": "https://video03.szsttkj.com/video/favorite-test.mp4"
+                        }
+                    }
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
     }
 
     #[test]
