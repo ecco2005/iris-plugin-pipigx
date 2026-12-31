@@ -69,6 +69,7 @@ struct SecretContinuation {
     direction: String,
     next_cursor: String,
     folder_id: Option<String>,
+    tab: String,
 }
 
 struct HistoryContinuation {
@@ -97,6 +98,7 @@ enum PendingKind {
         direction: String,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: String,
     },
     RecommendFeed {
         next_cursor: String,
@@ -554,6 +556,7 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
@@ -568,6 +571,7 @@ impl Plugin {
                 }
             }
         }
+        let tab = state.feed_tab.clone().unwrap_or_else(|| "推荐".to_owned());
         if state.guest.is_none() && !state.account_loaded {
             state.account_loaded = true;
             let identity = match feed::random_uuid_and_did(host) {
@@ -603,6 +607,7 @@ impl Plugin {
                     direction: direction.to_owned(),
                     next_cursor,
                     folder_id,
+                    tab: tab.clone(),
                 },
             );
             return Ok(Vec::new());
@@ -627,9 +632,10 @@ impl Plugin {
                 direction,
                 next_cursor,
                 folder_id,
+                &tab,
             );
         }
-        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id)
+        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id, &tab)
     }
 
     fn begin_guest_register<H: Host>(
@@ -640,6 +646,7 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         let timestamp = match feed::timestamp_ms(host) {
             Ok(timestamp) => timestamp,
@@ -664,6 +671,7 @@ impl Plugin {
                 direction: direction.to_owned(),
                 next_cursor,
                 folder_id,
+                tab: tab.to_owned(),
             },
             0,
         )
@@ -810,6 +818,7 @@ impl Plugin {
                     &pending.direction,
                     pending.next_cursor,
                     pending.folder_id,
+                    &pending.tab,
                 );
             }
         }
@@ -822,6 +831,7 @@ impl Plugin {
             &pending.direction,
             pending.next_cursor,
             pending.folder_id,
+            &pending.tab,
         )
     }
 
@@ -882,7 +892,6 @@ impl Plugin {
                 )]);
             }
         };
-        let tab = state.feed_tab.as_deref().unwrap_or("推荐");
         let body = feed::recommend_request_body(&guest, session_id, direction, tab, timestamp);
         Self::begin_encrypted_http(
             host,
@@ -1507,6 +1516,7 @@ impl Plugin {
                 direction,
                 next_cursor,
                 folder_id,
+                tab,
             } => {
                 let guest = match feed::parse_guest_response(&value, identity) {
                     Ok(guest) => guest,
@@ -1529,6 +1539,7 @@ impl Plugin {
                     &direction,
                     next_cursor,
                     folder_id,
+                    &tab,
                 )
             }
             PendingKind::PasswordLogin { identity } => {
