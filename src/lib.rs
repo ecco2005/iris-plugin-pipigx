@@ -1051,14 +1051,20 @@ impl Plugin {
         }
     }
 
-    fn history_page(state: &WindowState, request_id: Id) -> Vec<HostCommand> {
+    fn history_page(state: &mut WindowState, request_id: Id) -> Vec<HostCommand> {
         let posts = feed::history_as_posts(&state.play_history);
-        let (page, _) = feed::build_personal_page(
+        let (page, cached) = feed::build_personal_page(
             posts,
             None,
             feed::HISTORY_FOLDER_ID.to_owned(),
             "浏览历史 · Iris 播放记录",
         );
+        // History entries use the same generated entry IDs as personal lists.
+        // Keep their media records in the window cache so selecting a history
+        // item can resolve and play it instead of producing an unavailable entry.
+        for (entry_id, media) in cached {
+            state.feed_media.insert(entry_id, media);
+        }
         let mut commands = vec![HostCommand::ProvideSourcePage {
             request_id,
             page: Box::new(page),
