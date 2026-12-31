@@ -256,7 +256,9 @@ impl Plugin {
                                 );
                             }
                             if let Some(folder) = folder_id.as_deref() {
-                                if let Some(favorite_id) = folder.strip_prefix(feed::FAVORITE_ITEM_PREFIX) {
+                                if let Some(favorite_id) =
+                                    folder.strip_prefix(feed::FAVORITE_ITEM_PREFIX)
+                                {
                                     if favorite_id.is_empty()
                                         || !favorite_id.bytes().all(|byte| byte.is_ascii_digit())
                                     {
@@ -1078,11 +1080,8 @@ impl Plugin {
                 )]);
             }
         };
-        let body = feed::activity_request_body(
-            &guest,
-            timestamp,
-            json!({"mid": guest.mid, "t": cursor}),
-        );
+        let body =
+            feed::activity_request_body(&guest, timestamp, json!({"mid": guest.mid, "t": cursor}));
         Self::begin_encrypted_http(
             host,
             state,
@@ -1109,9 +1108,12 @@ impl Plugin {
             key: "pipigx-play-history".into(),
         }) {
             Ok(operation_id) => {
-                state
-                    .history_pending
-                    .insert(operation_id, HistoryContinuation { request_id: Some(request_id) });
+                state.history_pending.insert(
+                    operation_id,
+                    HistoryContinuation {
+                        request_id: Some(request_id),
+                    },
+                );
                 Ok(Vec::new())
             }
             Err(error) => {
@@ -1195,10 +1197,9 @@ impl Plugin {
                 bucket: CredentialBucket::Plugin,
                 key: "pipigx-play-history".into(),
             }) {
-                state.history_pending.insert(
-                    operation_id,
-                    HistoryContinuation { request_id: None },
-                );
+                state
+                    .history_pending
+                    .insert(operation_id, HistoryContinuation { request_id: None });
             }
         }
     }
@@ -1665,18 +1666,18 @@ impl Plugin {
                 }])
             }
             PendingKind::FavoriteFolders { cursor } => {
-                let (folders, more, timestamp) =
-                    match feed::parse_favorite_folders_response(&value) {
-                        Ok(result) => result,
-                        Err(message) => {
-                            return Ok(vec![pending_error(
-                                pending.request_id,
-                                false,
-                                message,
-                                SourceErrorKind::NotFound,
-                            )]);
-                        }
-                    };
+                let (folders, more, timestamp) = match feed::parse_favorite_folders_response(&value)
+                {
+                    Ok(result) => result,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
                 let current = favorite_folders_cursor(Some(&cursor)).unwrap_or(0);
                 let next_cursor = (more && timestamp > current)
                     .then(|| json!({"kind":"favorite_folders","t":timestamp}).to_string());
