@@ -453,25 +453,11 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
         return;
     }
 
-    // These are containers used by Pipi liked, favorite and mark-eye DTOs.
-    for key in [
-        "list",
-        "posts",
-        "post_list",
-        "post",
-        "post_info",
-        "post_detail",
-        "post_data",
-        "content_post",
-        "data",
-        "items",
-        "records",
-        "compose",
-        "comment",
-        "review",
-        "target",
-    ] {
-        if let Some(child) = object.get(key) {
+    // Mark-eye records wrap a ComposeComment object and can carry the parent
+    // post under different keys between app versions. Walk nested objects and
+    // arrays rather than assuming one particular field name.
+    for child in object.values() {
+        if child.is_object() || child.is_array() {
             collect_activity_posts(child, depth + 1, out);
             if out.len() >= 2_000 {
                 break;
