@@ -12,7 +12,7 @@ use iris_plugin_sdk::{
         RemoteResource, SourceEntryKind, SourceErrorKind,
         v2::{
             ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
-            source::{BreadcrumbItem, MediaDetails, SourceEntry, SourcePage},
+            source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
             task::{CredentialBucket, Task},
             task_result::{HttpResult, ReadResult, StoreRead, StoreWrite},
         },
@@ -207,7 +207,7 @@ impl Plugin {
                         action_id,
                         entry_id,
                         ..
-                    } if source_id == feed::SOURCE_ID
+                    } if (source_id == feed::SOURCE_ID || source_id == SOURCE_ID)
                         && action_id == feed::SHARE_VIDEO_ACTION_ID =>
                     {
                         if let Some(media) = state.feed_media.get(&entry_id) {
@@ -1944,7 +1944,7 @@ impl Plugin {
                         )]);
                     }
                 };
-                let page = build_share_page(&post, &post_id, mid.as_deref(), &referer);
+                let page = build_share_page(state, &post, &post_id, mid.as_deref(), &referer);
                 Ok(vec![HostCommand::ProvideSourcePage {
                     request_id: pending.request_id,
                     page: Box::new(page),
@@ -2107,6 +2107,7 @@ fn build_prompt_page_with_hint(hint: &str) -> SourcePage {
 }
 
 fn build_share_page(
+    state: &mut WindowState,
     post: &parser::ParsedPost,
     post_id: &str,
     mid: Option<&str>,
@@ -2148,10 +2149,25 @@ fn build_share_page(
             ),
         };
         let thumb = media.cover.as_deref().unwrap_or(&media.url);
+        let entry_id = format!("asset:{post_id}:{}:{}:{index}", mid.unwrap_or(""), media.id);
+        let media_title = if description.is_empty() {
+            format!("皮皮搞笑 · {post_id}")
+        } else {
+            parser::sanitize_source_text(&description, 900, true)
+        };
+        let actions = if media.kind == parser::MediaKind::Video {
+            vec![EntryActionSpec {
+                id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+                label: "分享视频地址".to_owned(),
+                icon: Some("share".to_owned()),
+            }]
+        } else {
+            Vec::new()
+        };
         entries.push(SourceEntry {
             playback_id: None,
             details: None,
-            id: format!("asset:{post_id}:{}:{}:{index}", mid.unwrap_or(""), media.id),
+            id: entry_id.clone(),
             name,
             kind,
             size: None,
@@ -2167,9 +2183,24 @@ fn build_share_page(
             badge: Some(badge.to_owned()),
             description: (!description.is_empty()).then(|| description.clone()),
             watched_ratio: None,
-            actions: Vec::new(),
+            actions,
             playable_folder: false,
         });
+        state.feed_media.insert(
+            entry_id,
+            feed::FeedMedia {
+                post_id: post_id.to_owned(),
+                media_id: media.id.clone(),
+                index,
+                url: media.url.clone(),
+                cover: media.cover.clone(),
+                title: media_title,
+                description: description.clone(),
+                author: author.clone(),
+                kind: media.kind,
+                referer: referer.to_owned(),
+            },
+        );
     }
     SourcePage {
         siblings: Vec::new(),
@@ -2668,7 +2699,9 @@ mod tests {
                 },
             ],
         };
+        let mut state = super::WindowState::default();
         let page = build_share_page(
+            &mut state,
             &post,
             "123",
             Some("42"),
@@ -2679,7 +2712,14 @@ mod tests {
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
         assert_eq!(page.entries[0].id, "asset:123:42:9001:0");
+        assert_eq!(page.entries[0].actions.len(), 1);
+        assert_eq!(page.entries[0].actions[0].id, feed::SHARE_VIDEO_ACTION_ID);
+        assert!(page.entries[1].actions.is_empty());
         assert_eq!(page.entries[2].id, "asset:123:42:9003:2");
+        assert_eq!(
+            state.feed_media.get("asset:123:42:9001:0").map(|media| media.url.as_str()),
+            Some("https://cdn.ippzone.com/video/test.mp4")
+        );
     }
 
     #[test]
