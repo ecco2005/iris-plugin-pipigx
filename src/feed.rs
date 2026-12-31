@@ -18,6 +18,8 @@ pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
 pub const LIKED_FOLDER_ID: &str = "__pipigx_my_likes__";
+pub const LIKED_POSTS_FOLDER_ID: &str = "__pipigx_my_liked_posts__";
+pub const LIKED_REVIEWS_FOLDER_ID: &str = "__pipigx_my_liked_reviews__";
 pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
 pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
@@ -700,6 +702,40 @@ fn personal_folder_entry(
         watched_ratio: None,
         actions: Vec::new(),
         playable_folder: false,
+    }
+}
+
+/// The official Pipi app separates liked posts from liked comments.
+pub fn build_liked_categories_page() -> SourcePage {
+    SourcePage {
+        siblings: Vec::new(),
+        revision: None,
+        source_id: SOURCE_ID.to_owned(),
+        folder_id: Some(LIKED_FOLDER_ID.to_owned()),
+        parent_id: None,
+        title: "我的点赞".to_owned(),
+        entries: vec![
+            personal_folder_entry(
+                LIKED_POSTS_FOLDER_ID,
+                "帖子",
+                "你点过赞的帖子",
+                "读取你点赞过的帖子；支持视频和图片。",
+            ),
+            personal_folder_entry(
+                LIKED_REVIEWS_FOLDER_ID,
+                "评论",
+                "你点过赞的评论",
+                "读取你点赞过的评论，并关联到原帖。",
+            ),
+        ],
+        next_page: None,
+        authenticated: true,
+        auth_hint: None,
+        filters: Vec::new(),
+        breadcrumbs: vec![BreadcrumbItem {
+            folder_id: None,
+            label: "皮皮搞笑 · 推荐".to_owned(),
+        }],
     }
 }
 
