@@ -31,6 +31,7 @@ pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
     }
 }
 pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
+pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
@@ -646,11 +647,18 @@ pub fn build_feed_page(
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
                 actions: if media.kind == MediaKind::Video {
-                    vec![EntryActionSpec {
-                        id: SHARE_VIDEO_ACTION_ID.to_owned(),
-                        label: "分享视频地址".to_owned(),
-                        icon: Some("share".to_owned()),
-                    }]
+                    vec![
+                        EntryActionSpec {
+                            id: SHARE_VIDEO_ACTION_ID.to_owned(),
+                            label: "复制视频直链".to_owned(),
+                            icon: Some("share".to_owned()),
+                        },
+                        EntryActionSpec {
+                            id: SHARE_POST_ACTION_ID.to_owned(),
+                            label: "复制原帖链接".to_owned(),
+                            icon: Some("link".to_owned()),
+                        },
+                    ]
                 } else {
                     Vec::new()
                 },
@@ -996,9 +1004,11 @@ mod tests {
         assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
         assert_eq!(page.entries[4].id, MARK_EYE_FOLDER_ID);
         assert_eq!(page.entries[5].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[5].actions.len(), 1);
+        assert_eq!(page.entries[5].actions.len(), 2);
         assert_eq!(page.entries[5].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
-        assert_eq!(page.entries[5].actions[0].label, "分享视频地址");
+        assert_eq!(page.entries[5].actions[0].label, "复制视频直链");
+        assert_eq!(page.entries[5].actions[1].id, super::SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[5].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
         assert!(page.entries[6].actions.is_empty());
         assert_eq!(media[0].0, "feed:123:9001:0");
