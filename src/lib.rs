@@ -946,7 +946,7 @@ impl Plugin {
                     .get("next_cb")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let sort = cursor.get("sort").and_then(Value::as_str).unwrap_or("");
+                let sort = cursor.get("sort").and_then(Value::as_str).unwrap_or("rule");
                 (
                     "/user_mark/mark_list",
                     json!({
@@ -1579,7 +1579,7 @@ impl Plugin {
                     ActivityKind::MarkEye => {
                         let next_cb = response_string(&value, "next_cb").unwrap_or_default();
                         if more && !next_cb.is_empty() {
-                            let sort = response_string(&value, "sort").unwrap_or_default();
+                            let sort = response_string(&value, "sort").unwrap_or("rule");
                             Some(
                                 json!({
                                     "kind": "mark_eye",
