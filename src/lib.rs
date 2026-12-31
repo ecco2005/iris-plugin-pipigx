@@ -1721,6 +1721,62 @@ impl Plugin {
     }
 }
 
+fn activity_kind_key(kind: ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Liked => "liked",
+        ActivityKind::Favorites => "favorites",
+        ActivityKind::MarkEye => "mark_eye",
+    }
+}
+
+fn activity_cursor(
+    raw: Option<&str>,
+    kind: ActivityKind,
+) -> Result<Value, &'static str> {
+    let expected = activity_kind_key(kind);
+    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
+        return Ok(json!({"kind": expected}));
+    };
+    let value: Value =
+        iris_plugin_sdk::serde_json::from_str(raw).map_err(|_| "个人列表分页游标无效")?;
+    if value.get("kind").and_then(Value::as_str) != Some(expected) {
+        return Err("个人列表分页游标与当前列表不匹配");
+    }
+    Ok(value)
+}
+
+fn response_value<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key).or_else(|| value.pointer(&format!("/data/{key}")))
+}
+
+fn response_u64(value: &Value, key: &str) -> Option<u64> {
+    response_value(value, key).and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+    })
+}
+
+fn response_string<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    response_value(value, key).and_then(Value::as_str)
+}
+
+fn response_list_len(value: &Value) -> usize {
+    value
+        .pointer("/data/list")
+        .or_else(|| value.get("list"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+fn response_has_more(value: &Value) -> bool {
+    response_value(value, "more").is_some_and(|more| {
+        more.as_bool() == Some(true)
+            || more.as_i64().is_some_and(|number| number > 0)
+            || more.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+    })
+}
+
 /// Resolve an upstream cursor after the caller has reset state for a fresh root visit.
 /// Explicit non-empty Iris cursors continue the current recommendation session.
 fn should_reset_recommendation_session(folder_id: Option<&str>, page: Option<&str>) -> bool {
