@@ -2184,6 +2184,68 @@ mod tests {
     }
 
     #[test]
+    fn first_playback_loads_existing_history_before_persisting_new_item() {
+        use iris_plugin_sdk::{
+            api::v2::task::{CredentialBucket, Task},
+            serde_json::json,
+            testing::MockHost,
+        };
+
+        let mut host = MockHost::default();
+        let mut state = super::WindowState::default();
+        let media = feed::FeedMedia {
+            post_id: "123".to_owned(),
+            media_id: "9001".to_owned(),
+            index: 0,
+            url: "https://video03.szsttkj.com/video/test.mp4".to_owned(),
+            cover: None,
+            title: "测试视频".to_owned(),
+            description: "测试视频".to_owned(),
+            author: Some("皮友".to_owned()),
+            kind: MediaKind::Video,
+            referer: "https://h5.ippzone.com/pp/post/123".to_owned(),
+        };
+
+        super::Plugin::record_played_media(&mut host, &mut state, media);
+        assert_eq!(state.play_history.len(), 1);
+        assert!(!state.history_loaded);
+
+        let (read_operation, read_task) = host.pop();
+        assert!(matches!(
+            read_task,
+            Task::SecretRead {
+                bucket: CredentialBucket::Plugin,
+                ref key,
+            } if key == "pipigx-play-history"
+        ));
+
+        let commands = super::Plugin::complete_history_read(
+            &mut host,
+            &mut state,
+            json!({"ok":{"store_value":null,"revision":null}}),
+            super::HistoryContinuation { request_id: None },
+        )
+        .unwrap();
+        assert!(commands.is_empty());
+        assert!(state.history_loaded);
+        assert_eq!(state.play_history.len(), 1);
+        assert_eq!(state.play_history[0].post_id, "123");
+
+        let (_write_operation, write_task) = host.pop();
+        assert!(matches!(
+            write_task,
+            Task::SecretWrite {
+                bucket: CredentialBucket::Plugin,
+                ref key,
+                ref value,
+            } if key == "pipigx-play-history"
+                && value.as_deref().is_some_and(|raw| raw.contains(r#""post_id":"123""#))
+                && value.as_deref().is_some_and(|raw| raw.contains(r#""media_id":"9001""#))
+        ));
+        let _ = read_operation;
+    }
+
+    #[test]
     fn browse_guest_and_recommend_events_roundtrip_through_the_typed_reply_codec() {
         use iris_plugin_sdk::serde_json::json;
         use iris_plugin_sdk::{
