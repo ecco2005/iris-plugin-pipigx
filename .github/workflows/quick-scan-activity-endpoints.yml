@@ -36,7 +36,7 @@ jobs:
           terms=re.compile(r'(?i)(like|liked|attitude|favorite|favourite|collect|collection|star|history|browse|view|record|eye|watch|mark|trace|footprint|my/|user/|post/|feed|recommend|subscribe)')
           chinese=re.compile(rb'(?:\\xe6\\xb5\\x8f\\xe8\\xa7\\x88|\\xe5\\x8e\\x86\\xe5\\x8f\\xb2|\\xe6\\x94\\xb6\\xe8\\x97\\x8f|\\xe7\\x82\\xb9\\xe8\\xb5\\x9e|\\xe6\\x8f\\x92\\xe7\\x9c\\xbc)')
           with ZipFile(apk) as z:
-            dex_names=[n for n in z.namelist() if re.fullmatch(r'classes(?:\\d+)?\\.dex',Path(n).name)]
+            dex_names=[n for n in z.namelist() if re.fullmatch(r'classes(?:[0-9]+)?[.]dex',Path(n).name)]
             print("DEX files:",", ".join(dex_names))
             for name in dex_names:
               data=z.read(name)
