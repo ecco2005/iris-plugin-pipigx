@@ -556,7 +556,6 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
-        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
@@ -842,6 +841,7 @@ impl Plugin {
         direction: &str,
         next_cursor: String,
         folder_id: Option<String>,
+        tab: &str,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
