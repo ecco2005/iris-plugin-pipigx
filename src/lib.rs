@@ -1107,7 +1107,21 @@ impl Plugin {
                     return Ok(commands);
                 }
             };
-            feed::history_from_value(&value)
+            let restored = feed::history_from_value(&value);
+            if value
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && restored.is_empty())
+            {
+                let mut commands = pending
+                    .request_id
+                    .map(|request_id| Self::history_page(state, request_id))
+                    .unwrap_or_default();
+                commands.push(ui::toast(
+                    "Iris 播放历史记录均无法识别，已保留旧数据且没有覆盖",
+                ));
+                return Ok(commands);
+            }
+            restored
         } else {
             Vec::new()
         };
