@@ -25,6 +25,23 @@ pub struct ParsedPost {
     pub media: Vec<MediaItem>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedComment {
+    pub id: String,
+    pub author: Option<String>,
+    pub text: String,
+    pub parent_id: Option<String>,
+    pub reply_count: usize,
+    pub media: Vec<MediaItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedCommentPage {
+    pub comments: Vec<ParsedComment>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
 /// Remove characters rejected by Iris' text validators and keep a UTF-8 byte budget.
 /// `single_line` is used for media titles and creator names; descriptions
 /// may retain line feeds and tabs, but never carriage returns or bidi controls.
@@ -473,6 +490,213 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
             }
         }
     }
+}
+
+/// Parse the first-level comment list returned by /review/reviewsV2.
+/// The Android 2.99.425 client models this response as {list, more, next_cb}.
+pub fn parse_review_response(raw: &Value) -> Result<ParsedCommentPage, String> {
+    parse_comment_page(raw, "next_cb")
+}
+
+/// Parse a comment-detail or child-reply page returned by /review/sub_reviews_v3
+/// or /review/flat_sub_reviews. These responses use an offset cursor.
+pub fn parse_comment_detail_response(raw: &Value) -> Result<ParsedCommentPage, String> {
+    parse_comment_page(raw, "offset")
+}
+
+fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPage, String> {
+    let list = raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "评论接口没有返回 list 数组".to_owned()))?;
+
+    if list.is_empty() {
+        if let Some(message) = api_error(raw) {
+            return Err(message);
+        }
+    }
+
+    let mut comments = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        let id = item
+            .get("id")
+            .or_else(|| item.get("_id"))
+            .or_else(|| item.get("rid"))
+            .map(value_as_id)
+            .unwrap_or_default();
+        if id.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !seen.insert(id.clone())
+        {
+            continue;
+        }
+
+        let text = item
+            .get("review")
+            .or_else(|| item.get("content"))
+            .or_else(|| item.get("text"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 8192, false))
+            .unwrap_or_default();
+        let author = item
+            .get("mname")
+            .or_else(|| item.pointer("/member/name"))
+            .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/user/name"))
+            .or_else(|| item.pointer("/user/nickname"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty());
+
+        let imgs = item.get("imgs").and_then(Value::as_array);
+        let videos = item.get("videos").or_else(|| item.get("svideos"));
+        let mut media = Vec::new();
+        if let Some(imgs) = imgs {
+            for (index, img) in imgs.iter().enumerate() {
+                let media_id = img
+                    .get("id")
+                    .or_else(|| img.get("media_id"))
+                    .or_else(|| img.get("image_id"))
+                    .map(value_as_id)
+                    .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+                    .unwrap_or_else(|| format!("{id}{index:03}"));
+                let is_video = img.get("video").is_some_and(|value| {
+                    value.as_bool() == Some(true)
+                        || value.as_i64() == Some(1)
+                        || value.as_str() == Some("1")
+                        || value.is_object()
+                }) || img
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.eq_ignore_ascii_case("video"));
+
+                if is_video {
+                    let Some(video) = video_for_id(videos, &media_id) else {
+                        continue;
+                    };
+                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str));
+                    let Some(url) = url.and_then(|value| normalize_feed_media_url(value).ok()) else {
+                        continue;
+                    };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|values| values.first())
+                        .and_then(Value::as_str)
+                        .and_then(|value| normalize_feed_media_url(value).ok())
+                        .or_else(|| cover_url(&media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id,
+                        url,
+                        cover,
+                    });
+                } else if let Some(url) = image_url(img, &media_id)
+                    .and_then(|value| normalize_feed_media_url(&value).ok())
+                {
+                    media.push(MediaItem {
+                        kind: MediaKind::Image,
+                        id: media_id,
+                        url,
+                        cover: None,
+                    });
+                }
+            }
+        }
+
+        // Some comments expose their video-only payload without an accompanying imgs array.
+        if media.is_empty() {
+            if let Some(video_map) = videos.and_then(Value::as_object) {
+                for (media_id, video) in video_map {
+                    if media_id.is_empty() {
+                        continue;
+                    }
+                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
+                        .iter()
+                        .find_map(|key| video.get(*key).and_then(Value::as_str))
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+                        .and_then(|value| normalize_feed_media_url(value).ok());
+                    let Some(url) = url else { continue };
+                    let cover = video
+                        .get("cover_urls")
+                        .and_then(Value::as_array)
+                        .and_then(|values| values.first())
+                        .and_then(Value::as_str)
+                        .and_then(|value| normalize_feed_media_url(value).ok())
+                        .or_else(|| cover_url(media_id));
+                    media.push(MediaItem {
+                        kind: MediaKind::Video,
+                        id: media_id.clone(),
+                        url,
+                        cover,
+                    });
+                }
+            }
+        }
+
+        let parent_id = item
+            .get("prid")
+            .or_else(|| item.get("psid"))
+            .or_else(|| item.get("parent_id"))
+            .map(value_as_id)
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()));
+        let reply_count = item
+            .get("subreviewcnt")
+            .or_else(|| item.get("reply_count"))
+            .or_else(|| item.get("reply_num"))
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
+            })
+            .unwrap_or_else(|| {
+                item.get("reply_reviews")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len() as u64)
+                    .unwrap_or(0)
+            }) as usize;
+
+        comments.push(ParsedComment {
+            id,
+            author,
+            text,
+            parent_id,
+            reply_count,
+            media,
+        });
+    }
+
+    let root = raw.get("data").filter(|value| value.is_object()).unwrap_or(raw);
+    let has_more = root.get("more").is_some_and(|value| {
+        value.as_bool() == Some(true)
+            || value.as_i64().is_some_and(|number| number > 0)
+            || value
+                .as_str()
+                .is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+    });
+    let next_cursor = root
+        .get(cursor_field)
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_i64().map(|number| number.to_string()))
+                .or_else(|| value.as_u64().map(|number| number.to_string()))
+        })
+        .filter(|value| !value.is_empty() && value != "0");
+
+    Ok(ParsedCommentPage {
+        comments,
+        next_cursor,
+        has_more,
+    })
 }
 
 fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
