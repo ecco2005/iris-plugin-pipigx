@@ -86,9 +86,14 @@ jobs:
             "$SRC/json/comment/CommentDetailJson.java:1:100" \
             "$SRC/json/comment/CommentListJson.java:1:100" \
             "$SRC/json/comment/CommentChildData.java:1:100" \
-            "$SRC/ui/postdetail/comment/CommentDetailModel.java:175:265" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:34:90" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:570:644"; do
+            "$SRC/ui/postdetail/comment/CommentDetailModel.java:1:265" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:1:35" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:210:240" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:300:405" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:570:644" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1160:1260" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1450:1645" \
+            "$SRC/data/CommentBean.java:45:420"; do
             IFS=: read -r file start end <<< "$spec"
             echo "=== SOURCE $file LINES $start-$end ==="
             sed -n "${start},${end}p" "$file" | grep -v '@Metadata' || true
@@ -102,6 +107,20 @@ jobs:
           echo '=== COMMENT MEDIA IMAGE/VIDEO MODEL ==='
           grep -RniE 'class ServerImageBean|class VideoBean|@SerializedName\("(url|urlsrc|urlext|h5url|video|server_images|imgs|images)"\)' \
             "$SRC/data" "$SRC/json" | sed -n '1,200p' || true
+          echo '=== SERVER IMAGE / VIDEO MODEL FILES ==='
+          find "$SRC" -type f \\( -iname '*ServerImage*' -o -iname '*VideoBean*' \\) -print
+          while IFS= read -r file; do
+            echo "=== MEDIA MODEL $file ==="
+            grep -nE 'class |@SerializedName|public .*;' "$file" | sed -n '1,180p' || true
+          done < <(find "$SRC" -type f \\( -iname '*ServerImage*' -o -iname '*VideoBean*' \\))
+          echo '=== COMMENT SERVICE ADAPTERS / REPOSITORIES ==='
+          grep -RIlE 'postReviewList|flat_sub_reviews|sub_reviews_v3|CommentService|PostDetailService' "$SRC" \
+            | grep -v '/api/' | sed -n '1,100p' || true
+          if [ -f /tmp/pipigx-src/sources/l7/a.java ]; then
+            echo '=== l7.a COMMENT REPOSITORY METHODS ==='
+            grep -nE 'PostReviewListJson|CommentDetailJson|postReview|review|comment|nextCB|JSONObject|new JSONObject' \
+              /tmp/pipigx-src/sources/l7/a.java | sed -n '1,200p' || true
+          fi
 
       - name: Trace post comment models to the network API
         shell: bash
@@ -134,20 +153,5 @@ jobs:
           find "$SRC" -type f \( -iname '*Api.java' -o -iname '*Service.java' \) -print0 \
             | xargs -0 grep -nEi '(@(GET|POST|PUT|HTTP)|review|comment|reply)' \
             | sed -n '1,240p' || true
-      - name: Extract comment, review and media API references
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -d /tmp/pipigx-src/sources ]; then
-            echo 'No JADX source tree was produced; raw DEX output above is still available.'
-            exit 0
-          fi
-          echo '=== PIPIGX / IPPZONE URLS ==='
-          grep -RniE 'https?://[^"[:space:]]*(ippzone|pipigx)[^"[:space:]]*' /tmp/pipigx-src/sources \
-            | sed -n '1,250p' || true
-          echo '=== COMMENT / REVIEW / REPLY API PATHS ==='
-          grep -RniE '["/](comment|comments|review|reviews|reply|replies|discuss|discussion)[^"[:space:]]*' /tmp/pipigx-src/sources \
-            | sed -n '1,350p' || true
-          echo '=== HTTP ANNOTATIONS AROUND COMMENT METHODS ==='
-          grep -RniE '(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl|addPathSegment).{0,160}(comment|review|reply)|(comment|review|reply).{0,160}(@GET|@POST|@PUT|@HTTP|RequestMapping|baseUrl)' /tmp/pipigx-src/sources \
-            | sed -n '1,250p' || true
+      - name: Complete focused source inspection
+        run: echo "Focused APK inspection completed"
