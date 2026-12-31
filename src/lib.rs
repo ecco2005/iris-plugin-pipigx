@@ -255,7 +255,9 @@ impl Plugin {
                                     feed::FAVORITES_FOLDER_ID => {
                                         Some((ActivityKind::Favorites, "我的收藏"))
                                     }
-                                    feed::MARK_EYE_FOLDER_ID => Some((ActivityKind::MarkEye, "插眼")),
+                                    feed::MARK_EYE_FOLDER_ID => {
+                                        Some((ActivityKind::MarkEye, "插眼"))
+                                    }
                                     _ => None,
                                 };
                                 if let Some((kind, title)) = activity {
@@ -924,10 +926,7 @@ impl Plugin {
         };
         let (endpoint, extra) = match kind {
             ActivityKind::LikedPosts => {
-                let offset = cursor
-                    .get("offset")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
+                let offset = cursor.get("offset").and_then(Value::as_u64).unwrap_or(0);
                 (
                     "/my/likedposts",
                     json!({
@@ -939,20 +938,11 @@ impl Plugin {
                 )
             }
             ActivityKind::LikedReviews => {
-                let next_cb = cursor
-                    .get("next_cb")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                (
-                    "/user/get_user_like_reviews",
-                    json!({"next_cb": next_cb}),
-                )
+                let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
+                ("/user/get_user_like_reviews", json!({"next_cb": next_cb}))
             }
             ActivityKind::Favorites => {
-                let next_cb = cursor
-                    .get("next_cb")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
                 (
                     "/favorites/post/list",
                     json!({
@@ -964,10 +954,7 @@ impl Plugin {
                 )
             }
             ActivityKind::MarkEye => {
-                let next_cb = cursor
-                    .get("next_cb")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
                 let sort = cursor.get("sort").and_then(Value::as_str).unwrap_or("rule");
                 let next = cursor.get("next").and_then(Value::as_i64).unwrap_or(0);
                 (
@@ -1010,18 +997,15 @@ impl Plugin {
             key: "pipigx-play-history".into(),
         }) {
             Ok(operation_id) => {
-                state.history_pending.insert(
-                    operation_id,
-                    HistoryContinuation { request_id },
-                );
+                state
+                    .history_pending
+                    .insert(operation_id, HistoryContinuation { request_id });
                 Ok(Vec::new())
             }
             Err(error) => {
                 state.history_loaded = true;
                 let mut commands = Self::history_page(state, request_id);
-                commands.push(ui::toast(format!(
-                    "读取 Iris 播放历史失败：{error:?}"
-                )));
+                commands.push(ui::toast(format!("读取 Iris 播放历史失败：{error:?}")));
                 Ok(commands)
             }
         }
@@ -1074,16 +1058,14 @@ impl Plugin {
             page: Box::new(page),
         }];
         if state.play_history.is_empty() {
-            commands.push(ui::toast("暂无 Iris 播放历史；播放过的视频和图片会自动记录在这里"));
+            commands.push(ui::toast(
+                "暂无 Iris 播放历史；播放过的视频和图片会自动记录在这里",
+            ));
         }
         commands
     }
 
-    fn record_played_media<H: Host>(
-        host: &mut H,
-        state: &mut WindowState,
-        media: feed::FeedMedia,
-    ) {
+    fn record_played_media<H: Host>(host: &mut H, state: &mut WindowState, media: feed::FeedMedia) {
         state.play_history.retain(|existing| {
             existing.post_id != media.post_id || existing.media_id != media.media_id
         });
@@ -1585,10 +1567,11 @@ impl Plugin {
                                 .unwrap_or(0);
                             let next = response_u64(&value, "offset")
                                 .filter(|offset| *offset > current)
-                                .unwrap_or_else(|| current.saturating_add(response_list_len(&value) as u64));
-                            (next > current).then(|| {
-                                json!({"kind": "liked_posts", "offset": next}).to_string()
-                            })
+                                .unwrap_or_else(|| {
+                                    current.saturating_add(response_list_len(&value) as u64)
+                                });
+                            (next > current)
+                                .then(|| json!({"kind": "liked_posts", "offset": next}).to_string())
                         }
                     }
                     ActivityKind::LikedReviews => {
@@ -1769,10 +1752,7 @@ fn activity_kind_key(kind: ActivityKind) -> &'static str {
     }
 }
 
-fn activity_cursor(
-    raw: Option<&str>,
-    kind: ActivityKind,
-) -> Result<Value, &'static str> {
+fn activity_cursor(raw: Option<&str>, kind: ActivityKind) -> Result<Value, &'static str> {
     let expected = activity_kind_key(kind);
     let Some(raw) = raw.filter(|value| !value.is_empty()) else {
         return Ok(json!({"kind": expected}));
@@ -1786,7 +1766,9 @@ fn activity_cursor(
 }
 
 fn response_value<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key).or_else(|| value.pointer(&format!("/data/{key}")))
+    value
+        .get(key)
+        .or_else(|| value.pointer(&format!("/data/{key}")))
 }
 
 fn response_u64(value: &Value, key: &str) -> Option<u64> {
@@ -1813,7 +1795,9 @@ fn response_has_more(value: &Value) -> bool {
     response_value(value, "more").is_some_and(|more| {
         more.as_bool() == Some(true)
             || more.as_i64().is_some_and(|number| number > 0)
-            || more.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+            || more
+                .as_str()
+                .is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
     })
 }
 

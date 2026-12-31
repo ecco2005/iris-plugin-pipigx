@@ -60,11 +60,7 @@ pub struct FeedMedia {
 
 /// Build an authenticated request body using the same device/account metadata
 /// as the native Android client. Endpoint-specific fields are added separately.
-pub fn activity_request_body(
-    guest: &GuestIdentity,
-    timestamp: u64,
-    extra: Value,
-) -> String {
+pub fn activity_request_body(guest: &GuestIdentity, timestamp: u64, extra: Value) -> String {
     let mut body = json!({
         "h_av": "5.99.425",
         "h_pipi": "2.99.425",
@@ -679,12 +675,7 @@ pub fn build_feed_page(
     (page, cached)
 }
 
-fn personal_folder_entry(
-    id: &str,
-    name: &str,
-    subtitle: &str,
-    description: &str,
-) -> SourceEntry {
+fn personal_folder_entry(id: &str, name: &str, subtitle: &str, description: &str) -> SourceEntry {
     SourceEntry {
         playback_id: None,
         details: None,
@@ -746,8 +737,12 @@ pub fn build_personal_page(
     folder_id: String,
     title: &str,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
-    let (mut page, cached) =
-        build_feed_page(posts, next_cursor.clone().unwrap_or_default(), Some(folder_id), true);
+    let (mut page, cached) = build_feed_page(
+        posts,
+        next_cursor.clone().unwrap_or_default(),
+        Some(folder_id),
+        true,
+    );
     page.entries.retain(|entry| entry.id != REFRESH_FOLDER_ID);
     page.title = title.to_owned();
     page.next_page = next_cursor;
@@ -757,10 +752,9 @@ pub fn build_personal_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, FAVORITES_FOLDER_ID, GuestIdentity, HISTORY_FOLDER_ID,
-        LIKED_FOLDER_ID, MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID,
-        REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
-        recommend_page_request, recommend_request_body,
+        ACCOUNT_ACTION_ID, FAVORITES_FOLDER_ID, GuestIdentity, HISTORY_FOLDER_ID, LIKED_FOLDER_ID,
+        MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
+        guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;

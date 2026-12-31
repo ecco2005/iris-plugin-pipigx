@@ -420,8 +420,9 @@ pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
     collect_activity_posts(raw, 0, &mut candidates);
     let posts = parse_post_items(&candidates.iter().map(|v| (*v).clone()).collect::<Vec<_>>())?;
     if posts.is_empty() {
-        return Err(api_error(raw)
-            .unwrap_or_else(|| "个人列表没有返回可播放的视频或图片".to_owned()));
+        return Err(
+            api_error(raw).unwrap_or_else(|| "个人列表没有返回可播放的视频或图片".to_owned())
+        );
     }
     Ok(posts)
 }
