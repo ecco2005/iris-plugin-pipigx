@@ -947,12 +947,13 @@ impl Plugin {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let sort = cursor.get("sort").and_then(Value::as_str).unwrap_or("rule");
+                let next = cursor.get("next").and_then(Value::as_i64).unwrap_or(0);
                 (
                     "/user_mark/mark_list",
                     json!({
                         "next_cb": next_cb,
                         "sort": sort,
-                        "next": 0
+                        "next": next
                     }),
                 )
             }
@@ -1580,11 +1581,13 @@ impl Plugin {
                         let next_cb = response_string(&value, "next_cb").unwrap_or_default();
                         if more && !next_cb.is_empty() {
                             let sort = response_string(&value, "sort").unwrap_or("rule");
+                            let next = response_u64(&value, "next").unwrap_or(0);
                             Some(
                                 json!({
                                     "kind": "mark_eye",
                                     "next_cb": next_cb,
-                                    "sort": sort
+                                    "sort": sort,
+                                    "next": next
                                 })
                                 .to_string(),
                             )
