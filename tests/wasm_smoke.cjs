@@ -330,7 +330,41 @@ async function main() {
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
     'fresh recommendation session HttpStart after refresh',
   );
-  console.log('PASS: Wasm root reopen and visible refresh both start fresh recommendation requests');
+
+  // Personal folders must route to the matching official Android endpoints.
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '110', source_id: 'recommend',
+    folder_id: '__pipigx_my_liked_posts__', page: null, query: null, filters: {},
+  }), 'BrowseLikedPosts');
+  const likedPostsStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/my/likedposts'),
+    'official liked-posts endpoint',
+  );
+  assert.equal(likedPostsStart.task.method, 'POST');
+  assert.ok(likedPostsStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
+
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '111', source_id: 'recommend',
+    folder_id: '__pipigx_my_favorites__', page: null, query: null, filters: {},
+  }), 'BrowseFavoriteFolders');
+  const favoriteFoldersStart = latestTask(
+    task => task.operation === 'http_start' && task.url.endsWith('/favor/list'),
+    'official favorite-folder list endpoint',
+  );
+  assert.equal(favoriteFoldersStart.task.method, 'POST');
+  assert.ok(favoriteFoldersStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
+
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '112', source_id: 'recommend',
+    folder_id: '__pipigx_favorite_item__:27', page: null, query: null, filters: {},
+  }), 'BrowseFavoriteFolderPosts');
+  const favoritePostsStart = latestTask(
+    task => task.operation === 'http_start' && task.url.endsWith('/favor/posts'),
+    'official posts-in-favorite-folder endpoint',
+  );
+  assert.equal(favoritePostsStart.task.method, 'POST');
+
+  console.log('PASS: Wasm root reopen, refresh, liked posts, and two-stage favorites use their expected endpoints');
 }
 
 main().catch(error => {
