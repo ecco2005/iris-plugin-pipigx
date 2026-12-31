@@ -49,6 +49,10 @@ jobs:
             cn.xiaochuankeji.zuiyouLite.ui.user.history.HistoryListModel
             cn.xiaochuankeji.zuiyouLite.ui.user.history.ActivityHistoryList
             cn.xiaochuankeji.zuiyouLite.ui.me.history.LocalHistoryModel
+            l7.a
+            cn.xiaochuankeji.zuiyouLite.ui.me.post.LikedReviewListModel
+            cn.xiaochuankeji.zuiyouLite.ui.me.post.FragmentLikedReview
+            cn.xiaochuankeji.zuiyouLite.ui.me.post.FragmentLikedPost
           )
           for cls in "${classes[@]}"; do
             echo "===== DECOMPILE $cls ====="
