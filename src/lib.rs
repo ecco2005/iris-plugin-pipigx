@@ -2570,6 +2570,34 @@ mod tests {
         ));
 
         let window_id = Id(window);
+        {
+            let state = plugin.windows.get_mut(&window_id).unwrap();
+            let media = state
+                .feed_media
+                .get("feed:123:9001:0")
+                .cloned()
+                .unwrap();
+            state
+                .feed_media
+                .insert("asset:123:42:9001:0".to_owned(), media);
+        }
+        let share_source_action = HostEvent::SourceEntryAction {
+            source_id: super::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "asset:123:42:9001:0".to_owned(),
+            action_id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+        };
+        let share_source_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, share_source_action),
+        );
+        assert!(matches!(
+            share_source_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "https://video03.szsttkj.com/video/test.mp4"
+        ));
+
         let refresh = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
