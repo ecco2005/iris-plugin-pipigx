@@ -2220,6 +2220,7 @@ mod tests {
         assert!(!state.history_loaded);
 
         let (read_operation, read_task) = host.pop();
+        assert!(state.history_pending.remove(&read_operation).is_some());
         assert!(matches!(
             read_task,
             Task::SecretRead {
@@ -2244,6 +2245,7 @@ mod tests {
         assert_eq!(state.play_history[0].post_id, "123");
 
         let (write_operation, write_task) = host.pop();
+        assert!(state.history_pending.remove(&write_operation).is_some());
         assert!(matches!(
             write_task,
             Task::SecretWrite {
@@ -2294,7 +2296,8 @@ mod tests {
             };
             let commands = super::Plugin::record_played_media(&mut host, &mut state, media);
             assert!(commands.is_empty());
-            let (_read_operation, _read_task) = host.pop();
+            let (read_operation, _read_task) = host.pop();
+            assert!(state.history_pending.remove(&read_operation).is_some());
 
             let commands = super::Plugin::complete_history_read(
                 &mut host,
