@@ -2344,7 +2344,7 @@ mod tests {
             folder_id: None,
             page: None,
             query: None,
-            filters: Default::default(),
+            filters: [(feed::FEED_TAB_FILTER_ID.to_owned(), "视频".to_owned())].into(),
         };
         let commands = dispatch_event(
             &mut plugin,
@@ -2356,6 +2356,7 @@ mod tests {
         assert!(matches!(task, Task::HttpStart { url, .. } if url.contains("/index/recommend")));
         let state = plugin.windows.get(&window_id).unwrap();
         assert!(state.feed_session_id.is_some());
+        assert_eq!(state.feed_tab.as_deref(), Some("视频"));
         assert_eq!(
             feed::recommend_page_request(state.feed_cursor.as_deref()).unwrap(),
             ("up", "down:1".to_owned())
