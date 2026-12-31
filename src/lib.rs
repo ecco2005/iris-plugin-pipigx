@@ -114,9 +114,6 @@ enum PendingKind {
     PasswordLogin {
         identity: feed::PendingIdentity,
     },
-    FavoriteFolders {
-        cursor: String,
-    },
     PersonalList {
         kind: ActivityKind,
         folder_id: String,
@@ -987,78 +984,6 @@ impl Plugin {
         )
     }
 
-    fn begin_favorite_folders<H: Host>(
-        host: &mut H,
-        state: &mut WindowState,
-        request_id: Id,
-        requested_cursor: Option<&str>,
-    ) -> Result<Vec<HostCommand>, ErrorCode> {
-        if !state.account_logged_in {
-            return Ok(vec![source_error(
-                request_id,
-                "请先在皮皮搞笑账号面板登录，再查看个人收藏",
-                SourceErrorKind::Config,
-                None,
-            )]);
-        }
-        let Some(guest) = state.guest.as_ref().cloned() else {
-            return Ok(vec![source_error(
-                request_id,
-                "账号会话尚未初始化，请返回推荐列表后重试",
-                SourceErrorKind::Network,
-                None,
-            )]);
-        };
-        if state.crypto.is_none() {
-            match crypto::CryptoSession::new(host) {
-                Ok(session) => state.crypto = Some(session),
-                Err(error) => {
-                    return Ok(vec![source_error(
-                        request_id,
-                        format!("初始化皮皮搞笑加密会话失败：{error:?}"),
-                        SourceErrorKind::Network,
-                        None,
-                    )]);
-                }
-            }
-        }
-        let timestamp = match feed::timestamp_ms(host) {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                return Ok(vec![source_error(
-                    request_id,
-                    format!("读取 Iris 系统时间失败：{error:?}"),
-                    SourceErrorKind::Network,
-                    None,
-                )]);
-            }
-        };
-        let cursor = match favorite_folders_cursor(requested_cursor) {
-            Ok(cursor) => cursor,
-            Err(message) => {
-                return Ok(vec![source_error(
-                    request_id,
-                    message,
-                    SourceErrorKind::Config,
-                    None,
-                )]);
-            }
-        };
-        let body =
-            feed::activity_request_body(&guest, timestamp, json!({"mid": guest.mid, "t": cursor}));
-        Self::begin_encrypted_http(
-            host,
-            state,
-            request_id,
-            &format!("{}/favor/list", feed::API_BASE),
-            body,
-            PendingKind::FavoriteFolders {
-                cursor: requested_cursor.unwrap_or_default().to_owned(),
-            },
-            guest.mid,
-        )
-    }
-
     fn begin_history_browse<H: Host>(
         host: &mut H,
         state: &mut WindowState,
@@ -1493,7 +1418,6 @@ impl Plugin {
             PendingKind::GuestRegister { .. }
                 | PendingKind::RecommendFeed { .. }
                 | PendingKind::PasswordLogin { .. }
-                | PendingKind::FavoriteFolders { .. }
                 | PendingKind::PersonalList { .. }
         );
         let response_bytes = if encrypted {
@@ -1628,33 +1552,6 @@ impl Plugin {
                     request_id: pending.request_id,
                     page: Box::new(page),
                 }])
-            }
-            PendingKind::FavoriteFolders { cursor } => {
-                let (folders, more, timestamp) = match feed::parse_favorite_folders_response(&value)
-                {
-                    Ok(result) => result,
-                    Err(message) => {
-                        return Ok(vec![pending_error(
-                            pending.request_id,
-                            false,
-                            message,
-                            SourceErrorKind::NotFound,
-                        )]);
-                    }
-                };
-                let current = favorite_folders_cursor(Some(&cursor)).unwrap_or(0);
-                let next_cursor = (more && timestamp > current)
-                    .then(|| json!({"kind":"favorite_folders","t":timestamp}).to_string());
-                let no_items = folders.is_empty();
-                let page = feed::build_favorite_folders_page(folders, next_cursor);
-                let mut commands = vec![HostCommand::ProvideSourcePage {
-                    request_id: pending.request_id,
-                    page: Box::new(page),
-                }];
-                if no_items {
-                    commands.push(ui::toast("这个账号暂时没有收藏夹"));
-                }
-                Ok(commands)
             }
             PendingKind::PersonalList {
                 kind,
@@ -1891,25 +1788,6 @@ fn activity_cursor(raw: Option<&str>, kind: ActivityKind) -> Result<Value, &'sta
     Ok(value)
 }
 
-fn favorite_folders_cursor(raw: Option<&str>) -> Result<u64, &'static str> {
-    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
-        return Ok(0);
-    };
-    let value: Value =
-        iris_plugin_sdk::serde_json::from_str(raw).map_err(|_| "收藏夹分页游标无效")?;
-    if value.get("kind").and_then(Value::as_str) != Some("favorite_folders") {
-        return Err("收藏夹分页游标与当前列表不匹配");
-    }
-    Ok(value
-        .get("t")
-        .and_then(|value| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
-        })
-        .unwrap_or(0))
-}
-
 fn response_value<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value
         .get(key)
@@ -2130,7 +2008,7 @@ iris_plugin_sdk::export_typed_plugin!(Plugin, |plugin, event| {
 mod tests {
     use super::{
         build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
-        favorite_folders_cursor, share_request_body,
+        share_request_body,
     };
     use crate::feed;
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
@@ -2138,23 +2016,6 @@ mod tests {
         api::SourceEntryKind,
         serde_json::{self, Value},
     };
-
-    #[test]
-    fn parses_favorite_folder_cursors_and_rejects_other_list_tokens() {
-        assert_eq!(favorite_folders_cursor(None), Ok(0));
-        assert_eq!(
-            favorite_folders_cursor(Some(r#"{"kind":"favorite_folders","t":987}"#)),
-            Ok(987)
-        );
-        assert_eq!(
-            favorite_folders_cursor(Some(r#"{"kind":"favorites","t":987}"#)),
-            Err("收藏夹分页游标与当前列表不匹配")
-        );
-        assert_eq!(
-            favorite_folders_cursor(Some("not-json")),
-            Err("收藏夹分页游标无效")
-        );
-    }
 
     #[test]
     fn first_playback_loads_existing_history_before_persisting_new_item() {
