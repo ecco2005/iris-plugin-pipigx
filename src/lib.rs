@@ -1880,7 +1880,7 @@ impl Plugin {
                     kind: item.kind,
                     referer: referer.clone(),
                 };
-                Self::record_played_media(host, state, history_item);
+                let history_commands = Self::record_played_media(host, state, history_item);
                 let resource = RemoteResource {
                     url: item.url.clone(),
                     headers: vec![
@@ -1904,13 +1904,15 @@ impl Plugin {
                 } else {
                     parser::sanitize_source_text(&post.text, 1024, true)
                 };
-                Ok(vec![
+                let mut commands = vec![
                     StreamBuilder::direct_http(resource)
                         .title(title)
                         .kind(kind)
                         .details(details)
                         .into_command(pending.request_id),
-                ])
+                ];
+                commands.extend(history_commands);
+                Ok(commands)
             }
             PendingKind::BrowseShare {
                 referer,
@@ -2229,7 +2231,10 @@ mod tests {
             &mut host,
             &mut state,
             json!({"ok":{"store_value":null,"revision":null}}),
-            super::HistoryContinuation { request_id: None },
+            super::HistoryContinuation {
+                request_id: None,
+                kind: super::HistoryTaskKind::Read,
+            },
         )
         .unwrap();
         assert!(commands.is_empty());
