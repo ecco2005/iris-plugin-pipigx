@@ -261,3 +261,39 @@ jobs:
             printed+=1
             if printed>=120: break
           PY
+
+
+      - name: Inspect liked list and mark-eye DTO usage
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("/tmp/pipigx-src/sources")
+          names=("CommentListJson.java","ActivityMyLikedList.java","MyLikedViewModel.java","MyLikedListViewModel.java","MyEyeViewModel.java","MyEyeAdapter.java")
+          terms=("ComposeComment","loadLikedPost(","loadLikedVideoPosts(","loadLikedVideoReviews(","markEyeList(","mark_type","getPostData","getPost")
+          for p in sorted(root.rglob("*.java")):
+            if p.name not in names:
+              continue
+            print("\\n===== "+str(p.relative_to(root))+" =====")
+            lines=p.read_text(errors="replace").splitlines()
+            for i,line in enumerate(lines[:800],1):
+              if i<=180 or any(t in line for t in terms):
+                print(f"{i}: {line[:500]}")
+          print("\\n===== ALL SOURCE LINES REFERENCING COMPOSE COMMENT / MY LIKED LIST =====")
+          printed=0
+          for p in sorted(root.rglob("*.java")):
+            try: lines=p.read_text(errors="replace").splitlines()
+            except Exception: continue
+            hits=[i for i,line in enumerate(lines) if any(t in line for t in ("ComposeComment","ActivityMyLikedList","loadLikedPost("))]
+            if not hits: continue
+            print("\\n--- "+str(p.relative_to(root))+" ---")
+            seen=set()
+            for i in hits:
+              for j in range(max(0,i-12),min(len(lines),i+20)):
+                if j not in seen:
+                  print(f"{j+1}: {lines[j][:500]}")
+                  seen.add(j)
+            printed+=1
+            if printed>50: break
+          PY
