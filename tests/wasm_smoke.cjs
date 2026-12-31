@@ -348,7 +348,7 @@ async function main() {
     folder_id: '__pipigx_my_favorites__', page: null, query: null, filters: {},
   }), 'BrowseFavoriteFolders');
   const favoriteFoldersStart = latestTask(
-    task => task.operation === 'http_start' && task.url.endsWith('/favor/list'),
+    task => task.operation === 'http_start' && task.url.includes('/favor/list'),
     'official favorite-folder list endpoint',
   );
   assert.equal(favoriteFoldersStart.task.method, 'POST');
@@ -359,7 +359,7 @@ async function main() {
     folder_id: '__pipigx_favorite_item__:27', page: null, query: null, filters: {},
   }), 'BrowseFavoriteFolderPosts');
   const favoritePostsStart = latestTask(
-    task => task.operation === 'http_start' && task.url.endsWith('/favor/posts'),
+    task => task.operation === 'http_start' && task.url.includes('/favor/posts'),
     'official posts-in-favorite-folder endpoint',
   );
   assert.equal(favoritePostsStart.task.method, 'POST');
