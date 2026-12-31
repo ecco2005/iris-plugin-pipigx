@@ -2310,7 +2310,7 @@ mod tests {
             assert!(!state.history_loaded, "failed reads must remain retryable");
             assert_eq!(state.play_history.len(), 1);
             assert!(
-                host.pop().is_err(),
+                host.pop_task().is_none(),
                 "a failed history read must not submit a destructive empty write"
             );
         }
