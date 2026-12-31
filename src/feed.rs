@@ -17,6 +17,13 @@ pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
+pub const LIKED_FOLDER_ID: &str = "__pipigx_my_likes__";
+pub const LIKED_POSTS_FOLDER_ID: &str = "__pipigx_my_liked_posts__";
+pub const LIKED_REVIEWS_FOLDER_ID: &str = "__pipigx_my_liked_reviews__";
+pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
+pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
+pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
+pub const FAVORITE_ITEM_PREFIX: &str = "__pipigx_favorite_item__:";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
 pub const H_UA: &str =
@@ -49,6 +56,148 @@ pub struct FeedMedia {
     pub author: Option<String>,
     pub kind: MediaKind,
     pub referer: String,
+}
+
+/// Build an authenticated request body using the same device/account metadata
+/// as the native Android client. Endpoint-specific fields are added separately.
+pub fn activity_request_body(
+    guest: &GuestIdentity,
+    timestamp: u64,
+    extra: Value,
+) -> String {
+    let mut body = json!({
+        "h_av": "5.99.425",
+        "h_pipi": "2.99.425",
+        "h_dt": 0,
+        "h_os": 35,
+        "h_app": "zuiyou_lite",
+        "h_model": "Pixel 6",
+        "youth_mode": 0,
+        "h_did": guest.did,
+        "h_nt": 1,
+        "h_m": guest.mid,
+        "h_ch": "none",
+        "h_ts": timestamp,
+        "token": guest.token,
+        "h_abi": "arm64",
+        "android_id": "0123456789abcdef"
+    });
+    if let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object()) {
+        for (key, value) in source {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    body.to_string()
+}
+
+/// Convert recent Iris playback records to a secret-store-friendly JSON array.
+pub fn history_to_value(items: &[FeedMedia]) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|item| {
+                json!({
+                    "post_id": item.post_id,
+                    "media_id": item.media_id,
+                    "index": item.index,
+                    "url": item.url,
+                    "cover": item.cover,
+                    "title": item.title,
+                    "description": item.description,
+                    "author": item.author,
+                    "kind": match item.kind {
+                        MediaKind::Video => "video",
+                        MediaKind::Image => "image"
+                    },
+                    "referer": item.referer
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Restore only records previously written by this plugin and only HTTPS URLs.
+pub fn history_from_value(value: &Value) -> Vec<FeedMedia> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let post_id = item.get("post_id")?.as_str()?.to_owned();
+            let media_id = item.get("media_id")?.as_str()?.to_owned();
+            if !post_id.bytes().all(|b| b.is_ascii_digit())
+                || !media_id.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            let url = item
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|raw| crate::parser::normalize_feed_media_url(raw).ok())?;
+            let kind = match item.get("kind")?.as_str()? {
+                "video" => MediaKind::Video,
+                "image" => MediaKind::Image,
+                _ => return None,
+            };
+            let title = item
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|v| crate::parser::sanitize_source_text(v, 900, true))
+                .unwrap_or_else(|| format!("皮皮搞笑 · {post_id}"));
+            let description = item
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|v| crate::parser::sanitize_source_text(v, 900, false))
+                .unwrap_or_default();
+            let author = item
+                .get("author")
+                .and_then(Value::as_str)
+                .map(|v| crate::parser::sanitize_source_text(v, 256, true))
+                .filter(|v| !v.is_empty());
+            let cover = item
+                .get("cover")
+                .and_then(Value::as_str)
+                .and_then(|raw| crate::parser::normalize_feed_media_url(raw).ok());
+            Some(FeedMedia {
+                post_id: post_id.clone(),
+                media_id,
+                index: item.get("index").and_then(Value::as_u64).unwrap_or(0) as usize,
+                url,
+                cover,
+                title,
+                description,
+                author,
+                kind,
+                referer: item
+                    .get("referer")
+                    .and_then(Value::as_str)
+                    .filter(|v| v.starts_with("https://"))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("https://h5.ippzone.com/pp/post/{post_id}")),
+            })
+        })
+        .collect()
+}
+
+/// Turn the saved play history into normal ParsedPost values so it uses the
+/// same entry builder and playback cache as recommendation and personal lists.
+pub fn history_as_posts(items: &[FeedMedia]) -> Vec<ParsedPost> {
+    items
+        .iter()
+        .map(|item| ParsedPost {
+            id: item.post_id.clone(),
+            title: item.title.clone(),
+            author: item.author.clone(),
+            text: item.description.clone(),
+            media: vec![crate::parser::MediaItem {
+                kind: item.kind,
+                id: item.media_id.clone(),
+                url: item.url.clone(),
+                cover: item.cover.clone(),
+            }],
+        })
+        .collect()
 }
 
 pub fn random_uuid_and_did(
@@ -395,6 +544,35 @@ pub fn build_feed_page(
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
+    if folder_id.is_none() {
+        entries.extend([
+            personal_folder_entry(
+                LIKED_FOLDER_ID,
+                "我的点赞",
+                "你点过赞的帖子",
+                "读取已登录皮皮搞笑账号的点赞列表。",
+            ),
+            personal_folder_entry(
+                FAVORITES_FOLDER_ID,
+                "我的收藏",
+                "你收藏过的帖子",
+                "读取皮皮搞笑账号收藏的帖子和收藏夹。",
+            ),
+            personal_folder_entry(
+                HISTORY_FOLDER_ID,
+                "浏览历史",
+                "Iris 中播放过的皮皮内容",
+                "仅记录通过 Iris 这个插件实际打开过的皮皮搞笑视频和图片；不读取官方 App 的本机私有历史。",
+            ),
+            personal_folder_entry(
+                MARK_EYE_FOLDER_ID,
+                "插眼",
+                "你标记过的帖子/评论",
+                "读取皮皮搞笑账号的插眼记录。",
+            ),
+        ]);
+    }
+
     for post in posts {
         let post_text = crate::parser::sanitize_source_text(&post.text, 512, false);
         let author = post
@@ -501,12 +679,88 @@ pub fn build_feed_page(
     (page, cached)
 }
 
+fn personal_folder_entry(
+    id: &str,
+    name: &str,
+    subtitle: &str,
+    description: &str,
+) -> SourceEntry {
+    SourceEntry {
+        playback_id: None,
+        details: None,
+        id: id.to_owned(),
+        name: name.to_owned(),
+        kind: SourceEntryKind::Folder,
+        size: None,
+        modified_secs: None,
+        duration: None,
+        subtitle: Some(subtitle.to_owned()),
+        variants: Vec::new(),
+        thumbnail: None,
+        badge: Some("我的".to_owned()),
+        description: Some(description.to_owned()),
+        watched_ratio: None,
+        actions: Vec::new(),
+        playable_folder: false,
+    }
+}
+
+/// The official Pipi app separates liked posts from liked comments.
+pub fn build_liked_categories_page() -> SourcePage {
+    SourcePage {
+        siblings: Vec::new(),
+        revision: None,
+        source_id: SOURCE_ID.to_owned(),
+        folder_id: Some(LIKED_FOLDER_ID.to_owned()),
+        parent_id: None,
+        title: "我的点赞".to_owned(),
+        entries: vec![
+            personal_folder_entry(
+                LIKED_POSTS_FOLDER_ID,
+                "帖子",
+                "你点过赞的帖子",
+                "读取你点赞过的帖子；支持视频和图片。",
+            ),
+            personal_folder_entry(
+                LIKED_REVIEWS_FOLDER_ID,
+                "评论",
+                "你点过赞的评论",
+                "读取你点赞过的评论，并关联到原帖。",
+            ),
+        ],
+        next_page: None,
+        authenticated: true,
+        auth_hint: None,
+        filters: Vec::new(),
+        breadcrumbs: vec![BreadcrumbItem {
+            folder_id: None,
+            label: "皮皮搞笑 · 推荐".to_owned(),
+        }],
+    }
+}
+
+/// Build a content-only page for likes, favorites, mark-eye items or local history.
+pub fn build_personal_page(
+    posts: Vec<ParsedPost>,
+    next_cursor: Option<String>,
+    folder_id: String,
+    title: &str,
+) -> (SourcePage, Vec<(String, FeedMedia)>) {
+    let (mut page, cached) =
+        build_feed_page(posts, next_cursor.clone().unwrap_or_default(), Some(folder_id), true);
+    page.entries.retain(|entry| entry.id != REFRESH_FOLDER_ID);
+    page.title = title.to_owned();
+    page.next_page = next_cursor;
+    (page, cached)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID,
-        build_feed_page, guest_request_body, parse_guest_response, recommend_page_request,
-        recommend_request_body,
+        ACCOUNT_ACTION_ID, FAVORITES_FOLDER_ID, GuestIdentity, HISTORY_FOLDER_ID,
+        LIKED_FOLDER_ID, MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID,
+        REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
+        recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
@@ -667,7 +921,7 @@ mod tests {
         };
         let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 3);
+        assert_eq!(page.entries.len(), 7);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
@@ -686,8 +940,12 @@ mod tests {
                 .contains("悬停本行")
         );
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[1].id, LIKED_FOLDER_ID);
+        assert_eq!(page.entries[2].id, FAVORITES_FOLDER_ID);
+        assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
+        assert_eq!(page.entries[4].id, MARK_EYE_FOLDER_ID);
+        assert_eq!(page.entries[5].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }

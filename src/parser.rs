@@ -401,27 +401,97 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
         .and_then(Value::as_array)
         .or_else(|| raw.pointer("/list").and_then(Value::as_array))
         .ok_or_else(|| api_error(raw).unwrap_or_else(|| "推荐接口没有返回内容列表".to_owned()))?;
+    parse_post_items(list)
+}
 
+/// Personal activity endpoints wrap posts differently (for example, a liked
+/// item or marked comment can contain its parent post under a nested post key).
+/// Walk known container keys and collect objects that look like actual Pipi posts.
+pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
+    if raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .is_some_and(Vec::is_empty)
+    {
+        return Ok(Vec::new());
+    }
+    let mut candidates = Vec::new();
+    collect_activity_posts(raw, 0, &mut candidates);
+    let posts = parse_post_items(&candidates.iter().map(|v| (*v).clone()).collect::<Vec<_>>())?;
+    if posts.is_empty() {
+        return Err(api_error(raw)
+            .unwrap_or_else(|| "个人列表没有返回可播放的视频或图片".to_owned()));
+    }
+    Ok(posts)
+}
+
+fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a Value>) {
+    if depth > 8 || out.len() >= 2_000 {
+        return;
+    }
+    if let Some(items) = value.as_array() {
+        for item in items {
+            collect_activity_posts(item, depth + 1, out);
+            if out.len() >= 2_000 {
+                break;
+            }
+        }
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        return;
+    };
+
+    let has_media_fields = object.get("imgs").is_some_and(Value::is_array)
+        || object.get("videos").is_some_and(Value::is_array);
+    let has_identity = ["id", "_id", "pid", "post_id"]
+        .iter()
+        .any(|key| object.contains_key(*key));
+    if has_media_fields && has_identity {
+        out.push(value);
+        return;
+    }
+
+    // Mark-eye records wrap a ComposeComment object and can carry the parent
+    // post under different keys between app versions. Walk nested objects and
+    // arrays rather than assuming one particular field name.
+    for child in object.values() {
+        if child.is_object() || child.is_array() {
+            collect_activity_posts(child, depth + 1, out);
+            if out.len() >= 2_000 {
+                break;
+            }
+        }
+    }
+}
+
+fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
     let mut posts = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for item in list {
         let id = item
             .get("id")
             .or_else(|| item.get("_id"))
             .or_else(|| item.get("pid"))
+            .or_else(|| item.get("post_id"))
             .map(value_as_id)
             .unwrap_or_default();
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || !seen.insert(id.clone()) {
             continue;
         }
 
         let text = item
             .get("content")
+            .or_else(|| item.get("text"))
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 8192, false))
             .unwrap_or_default();
         let author = item
             .pointer("/member/name")
             .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/user/name"))
+            .or_else(|| item.pointer("/user/nickname"))
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 512, true))
             .filter(|value| !value.is_empty());
@@ -431,7 +501,11 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
 
         if let Some(imgs) = imgs {
             for img in imgs {
-                let media_id = img.get("id").map(value_as_id).unwrap_or_default();
+                let media_id = img
+                    .get("id")
+                    .or_else(|| img.get("media_id"))
+                    .map(value_as_id)
+                    .unwrap_or_default();
                 if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
                     continue;
                 }
@@ -502,14 +576,13 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
             });
         }
     }
-
     if posts.is_empty() {
-        return Err("推荐列表中暂时没有可播放的视频或图片".to_owned());
+        return Err("列表中暂时没有可播放的视频或图片".to_owned());
     }
     Ok(posts)
 }
 
-fn normalize_feed_media_url(raw: &str) -> Result<String, String> {
+pub fn normalize_feed_media_url(raw: &str) -> Result<String, String> {
     let mut parsed = Url::parse(raw).map_err(|_| "媒体地址格式无效".to_owned())?;
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     let trusted = host == "ippzone.com"
@@ -619,6 +692,72 @@ mod tests {
             "http://video03.szsttkj.com/video/test"
         );
         assert_eq!(posts[1].author.as_deref(), Some("皮友B"));
+    }
+
+    #[test]
+    fn parses_personal_activity_posts_inside_nested_comment_records() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "compose_comment": {
+                        "comment_id": 9001,
+                        "origin_post": {
+                            "id": "905987639842",
+                            "content": "插眼关联的视频",
+                            "imgs": [{ "id": "2540185755", "video": 1 }],
+                            "videos": {
+                                "2540185755": {
+                                    "urlsrc": "https://video03.szsttkj.com/video/mark-eye-test.mp4"
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
+    fn parses_official_liked_comment_list_parent_posts() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "review": {
+                        "id": 9001,
+                        "content": "这是我点赞过的评论"
+                    },
+                    "like_ct": 1780000000,
+                    "post": {
+                        "id": "905987639842",
+                        "content": "评论关联的视频帖子",
+                        "imgs": [{ "id": "2540185755", "video": 1 }],
+                        "videos": {
+                            "2540185755": {
+                                "urlsrc": "https://video03.szsttkj.com/video/liked-review-test.mp4"
+                            }
+                        }
+                    }
+                }],
+                "more": 1,
+                "next_cb": "next-liked-comment-page"
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
+    fn empty_personal_activity_list_is_a_valid_empty_result() {
+        let data = json!({ "ret": 1, "data": { "list": [], "more": 0 } });
+        assert!(super::parse_activity_response(&data).unwrap().is_empty());
     }
 
     #[test]
