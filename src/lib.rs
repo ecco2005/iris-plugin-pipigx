@@ -247,44 +247,16 @@ impl Plugin {
                                     page: Box::new(feed::build_liked_categories_page()),
                                 }]);
                             }
-                            if folder_id.as_deref() == Some(feed::FAVORITES_FOLDER_ID) {
-                                return Self::begin_favorite_folders(
-                                    host,
-                                    state,
-                                    request_id,
-                                    page.as_deref(),
-                                );
-                            }
                             if let Some(folder) = folder_id.as_deref() {
-                                if let Some(favorite_id) =
-                                    folder.strip_prefix(feed::FAVORITE_ITEM_PREFIX)
-                                {
-                                    if favorite_id.is_empty()
-                                        || !favorite_id.bytes().all(|byte| byte.is_ascii_digit())
-                                    {
-                                        return Ok(vec![source_error(
-                                            request_id,
-                                            "收藏夹 ID 无效",
-                                            SourceErrorKind::Config,
-                                            None,
-                                        )]);
-                                    }
-                                    return Self::begin_personal_list(
-                                        host,
-                                        state,
-                                        request_id,
-                                        ActivityKind::Favorites,
-                                        folder.to_owned(),
-                                        "收藏夹内容",
-                                        page.as_deref(),
-                                    );
-                                }
                                 let activity = match folder {
                                     feed::LIKED_POSTS_FOLDER_ID => {
                                         Some((ActivityKind::LikedPosts, "我的点赞 · 帖子"))
                                     }
                                     feed::LIKED_REVIEWS_FOLDER_ID => {
                                         Some((ActivityKind::LikedReviews, "我的点赞 · 评论"))
+                                    }
+                                    feed::FAVORITES_FOLDER_ID => {
+                                        Some((ActivityKind::Favorites, "我的收藏"))
                                     }
                                     feed::MARK_EYE_FOLDER_ID => {
                                         Some((ActivityKind::MarkEye, "插眼"))
@@ -961,8 +933,10 @@ impl Plugin {
                 (
                     "/my/likedposts",
                     json!({
+                        "mid": guest.mid,
                         "offset": offset,
-                        "c_types": [1, 2]
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
                     }),
                 )
             }
@@ -971,24 +945,14 @@ impl Plugin {
                 ("/user/get_user_like_reviews", json!({"next_cb": next_cb}))
             }
             ActivityKind::Favorites => {
-                let Some(favorite_id) = folder_id
-                    .strip_prefix(feed::FAVORITE_ITEM_PREFIX)
-                    .and_then(|value| value.parse::<u64>().ok())
-                else {
-                    return Ok(vec![source_error(
-                        request_id,
-                        "收藏夹 ID 无效，请返回“我的收藏”重新打开",
-                        SourceErrorKind::Config,
-                        None,
-                    )]);
-                };
-                let timestamp = cursor.get("t").and_then(Value::as_u64).unwrap_or(0);
+                let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
                 (
-                    "/favor/posts",
+                    "/favorites/post/list",
                     json!({
-                        "id": favorite_id,
-                        "t": timestamp,
-                        "c_types": [1, 2]
+                        "next_cb": next_cb,
+                        "mid": guest.mid,
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
                     }),
                 )
             }
@@ -1745,10 +1709,18 @@ impl Plugin {
                         }
                     }
                     ActivityKind::Favorites => {
-                        let current = cursor_value.get("t").and_then(Value::as_u64).unwrap_or(0);
-                        let timestamp = response_u64(&value, "t").unwrap_or(0);
-                        (more && timestamp > current)
-                            .then(|| json!({"kind": "favorites", "t": timestamp}).to_string())
+                        let next_cb = response_string(&value, "next_cb").unwrap_or_default();
+                        if more && !next_cb.is_empty() {
+                            Some(
+                                json!({
+                                    "kind": "favorites",
+                                    "next_cb": next_cb
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            None
+                        }
                     }
                     ActivityKind::MarkEye => {
                         let next_cb = response_string(&value, "next_cb").unwrap_or_default();
