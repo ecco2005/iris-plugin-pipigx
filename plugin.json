@@ -1,9 +1,9 @@
 {
   "id": "community.pipigx",
   "name": "皮皮搞笑",
-  "version": "0.9.25",
+  "version": "0.9.26",
   "author": "ecco2005",
-  "description": "皮皮搞笑推荐、分享播放、点赞、收藏、插眼和持久化 Iris 播放历史；支持手机号密码登录。",
+  "description": "皮皮搞笑七类分类浏览、视频直链分享、点赞、收藏、插眼和 Iris 播放历史；支持手机号密码登录。",
   "protocol": 2,
   "abi": 2,
   "api_version": "0.1.8",
