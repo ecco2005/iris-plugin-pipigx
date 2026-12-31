@@ -378,7 +378,8 @@ impl Plugin {
                         ..
                     } => {
                         if let Some(media) = state.feed_media.get(&entry_id).cloned() {
-                            Self::record_played_media(host, state, media.clone());
+                            let history_commands =
+                                Self::record_played_media(host, state, media.clone());
                             let kind = match media.kind {
                                 parser::MediaKind::Video => SourceEntryKind::Video,
                                 parser::MediaKind::Image => SourceEntryKind::Photo,
@@ -396,7 +397,7 @@ impl Plugin {
                                 headers: vec![("Referer".into(), media.referer.clone())],
                                 origin_grant: None,
                             });
-                            Ok(vec![
+                            let mut commands = vec![
                                 StreamBuilder::direct_http(resource)
                                     .title(media.title)
                                     .kind(kind)
@@ -406,7 +407,9 @@ impl Plugin {
                                         ..MediaDetails::default()
                                     })
                                     .into_command(request_id),
-                            ])
+                            ];
+                            commands.extend(history_commands);
+                            Ok(commands)
                         } else {
                             let Some(rest) = entry_id.strip_prefix("asset:") else {
                                 return Ok(vec![source_error(
@@ -1054,14 +1057,17 @@ impl Plugin {
                     operation_id,
                     HistoryContinuation {
                         request_id: Some(request_id),
+                        kind: HistoryTaskKind::Read,
                     },
                 );
                 Ok(Vec::new())
             }
             Err(error) => {
-                state.history_loaded = true;
+                // Leave history_loaded false so the next browse/playback can retry.
                 let mut commands = Self::history_page(state, request_id);
-                commands.push(ui::toast(format!("读取 Iris 播放历史失败：{error:?}")));
+                commands.push(ui::toast(format!(
+                    "读取 Iris 播放历史失败，旧记录未覆盖：{error:?}"
+                )));
                 Ok(commands)
             }
         }
