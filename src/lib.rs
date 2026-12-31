@@ -77,6 +77,8 @@ struct HistoryContinuation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActivityKind {
     Liked,
+    LikedPosts,
+    LikedReviews,
     Favorites,
     MarkEye,
 }
@@ -237,9 +239,20 @@ impl Plugin {
                             if folder_id.as_deref() == Some(feed::HISTORY_FOLDER_ID) {
                                 return Self::begin_history_browse(host, state, request_id);
                             }
+                            if folder_id.as_deref() == Some(feed::LIKED_FOLDER_ID) {
+                                return Ok(vec![HostCommand::ProvideSourcePage {
+                                    request_id,
+                                    page: Box::new(feed::build_liked_categories_page()),
+                                }]);
+                            }
                             if let Some(folder) = folder_id.as_deref() {
                                 let activity = match folder {
-                                    feed::LIKED_FOLDER_ID => Some((ActivityKind::Liked, "我的点赞")),
+                                    feed::LIKED_POSTS_FOLDER_ID => {
+                                        Some((ActivityKind::LikedPosts, "我的点赞 · 帖子"))
+                                    }
+                                    feed::LIKED_REVIEWS_FOLDER_ID => {
+                                        Some((ActivityKind::LikedReviews, "我的点赞 · 评论"))
+                                    }
                                     feed::FAVORITES_FOLDER_ID => {
                                         Some((ActivityKind::Favorites, "我的收藏"))
                                     }
@@ -911,7 +924,7 @@ impl Plugin {
             }
         };
         let (endpoint, extra) = match kind {
-            ActivityKind::Liked => {
+            ActivityKind::Liked | ActivityKind::LikedPosts | ActivityKind::LikedReviews => {
                 let offset = cursor
                     .get("offset")
                     .and_then(Value::as_u64)
@@ -1553,7 +1566,7 @@ impl Plugin {
                 let cursor_value = activity_cursor(Some(&cursor), kind)
                     .unwrap_or_else(|_| json!({"kind": activity_kind_key(kind)}));
                 let next_cursor = match kind {
-                    ActivityKind::Liked => {
+                    ActivityKind::Liked | ActivityKind::LikedPosts | ActivityKind::LikedReviews => {
                         if !more {
                             None
                         } else {
@@ -1727,6 +1740,8 @@ impl Plugin {
 fn activity_kind_key(kind: ActivityKind) -> &'static str {
     match kind {
         ActivityKind::Liked => "liked",
+        ActivityKind::LikedPosts => "liked_posts",
+        ActivityKind::LikedReviews => "liked_reviews",
         ActivityKind::Favorites => "favorites",
         ActivityKind::MarkEye => "mark_eye",
     }
