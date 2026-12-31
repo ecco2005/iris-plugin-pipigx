@@ -401,27 +401,103 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
         .and_then(Value::as_array)
         .or_else(|| raw.pointer("/list").and_then(Value::as_array))
         .ok_or_else(|| api_error(raw).unwrap_or_else(|| "推荐接口没有返回内容列表".to_owned()))?;
+    parse_post_items(list)
+}
 
+/// Personal activity endpoints wrap posts differently (for example, a liked
+/// item or marked comment can contain its parent post under a nested post key).
+/// Walk known container keys and collect objects that look like actual Pipi posts.
+pub fn parse_activity_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
+    let mut candidates = Vec::new();
+    collect_activity_posts(raw, 0, &mut candidates);
+    let posts = parse_post_items(&candidates.iter().map(|v| (*v).clone()).collect::<Vec<_>>())?;
+    if posts.is_empty() {
+        return Err(api_error(raw)
+            .unwrap_or_else(|| "个人列表没有返回可播放的视频或图片".to_owned()));
+    }
+    Ok(posts)
+}
+
+fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a Value>) {
+    if depth > 8 || out.len() >= 2_000 {
+        return;
+    }
+    if let Some(items) = value.as_array() {
+        for item in items {
+            collect_activity_posts(item, depth + 1, out);
+            if out.len() >= 2_000 {
+                break;
+            }
+        }
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        return;
+    };
+
+    let has_media_fields = object.get("imgs").is_some_and(Value::is_array)
+        || object.get("videos").is_some_and(Value::is_array);
+    let has_identity = ["id", "_id", "pid", "post_id"]
+        .iter()
+        .any(|key| object.contains_key(*key));
+    if has_media_fields && has_identity {
+        out.push(value);
+        return;
+    }
+
+    // These are containers used by Pipi liked, favorite and mark-eye DTOs.
+    for key in [
+        "list",
+        "posts",
+        "post_list",
+        "post",
+        "post_info",
+        "post_detail",
+        "post_data",
+        "content_post",
+        "data",
+        "items",
+        "records",
+        "compose",
+        "comment",
+        "review",
+        "target",
+    ] {
+        if let Some(child) = object.get(key) {
+            collect_activity_posts(child, depth + 1, out);
+            if out.len() >= 2_000 {
+                break;
+            }
+        }
+    }
+}
+
+fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
     let mut posts = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for item in list {
         let id = item
             .get("id")
             .or_else(|| item.get("_id"))
             .or_else(|| item.get("pid"))
+            .or_else(|| item.get("post_id"))
             .map(value_as_id)
             .unwrap_or_default();
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) || !seen.insert(id.clone()) {
             continue;
         }
 
         let text = item
             .get("content")
+            .or_else(|| item.get("text"))
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 8192, false))
             .unwrap_or_default();
         let author = item
             .pointer("/member/name")
             .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/user/name"))
+            .or_else(|| item.pointer("/user/nickname"))
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 512, true))
             .filter(|value| !value.is_empty());
@@ -431,7 +507,11 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
 
         if let Some(imgs) = imgs {
             for img in imgs {
-                let media_id = img.get("id").map(value_as_id).unwrap_or_default();
+                let media_id = img
+                    .get("id")
+                    .or_else(|| img.get("media_id"))
+                    .map(value_as_id)
+                    .unwrap_or_default();
                 if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
                     continue;
                 }
@@ -502,9 +582,8 @@ pub fn parse_recommend_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
             });
         }
     }
-
     if posts.is_empty() {
-        return Err("推荐列表中暂时没有可播放的视频或图片".to_owned());
+        return Err("列表中暂时没有可播放的视频或图片".to_owned());
     }
     Ok(posts)
 }
