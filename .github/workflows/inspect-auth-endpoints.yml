@@ -160,7 +160,7 @@ jobs:
           from pathlib import Path
           import re
           root=Path("/tmp/pipigx-src/sources")
-          ann=re.compile(r'@(?:o|POST|GET)\\s*\\(\\s*"([^"]+)"')
+          ann=re.compile(r'@(?:o|POST|GET)\s*\(\s*"([^"]+)"')
           keywords=re.compile(r'(?i)(like|liked|attitude|favorite|favourite|collect|collection|star|history|browse|view|record|eye|watch|mark|trace|footprint|my/|user/|post/|feed|recommend|subscribe)')
           for p in sorted(root.rglob("*.java")):
             try:
