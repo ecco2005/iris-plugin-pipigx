@@ -841,6 +841,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(feed_body["direction"], "up");
+        assert_eq!(feed_body["tab"], "推荐");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
@@ -979,6 +980,17 @@ mod tests {
                 .contains("悬停本行")
         );
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
+        assert_eq!(page.filters.len(), 1);
+        assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
+        assert_eq!(
+            page.filters[0]
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect::<Vec<_>>(),
+            ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"]
+        );
+        assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
         assert_eq!(page.entries[1].id, LIKED_FOLDER_ID);
         assert_eq!(page.entries[2].id, FAVORITES_FOLDER_ID);
         assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
@@ -1012,6 +1024,15 @@ mod tests {
         assert_eq!(page.entries[0].actions[1].id, ACCOUNT_ACTION_ID);
         assert_eq!(page.breadcrumbs.len(), 1);
         assert_eq!(page.breadcrumbs[0].folder_id, None);
+    }
+
+    #[test]
+    fn feed_tab_normalization_defaults_to_recommend_and_rejects_unknown_values() {
+        assert_eq!(super::normalize_feed_tab(None), "推荐");
+        for tab in ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"] {
+            assert_eq!(super::normalize_feed_tab(Some(tab)), tab);
+        }
+        assert_eq!(super::normalize_feed_tab(Some("unknown")), "推荐");
     }
 
     #[test]
@@ -1110,7 +1131,8 @@ mod tests {
                 },
             ],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, cached) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(
             page.entries
                 .iter()
