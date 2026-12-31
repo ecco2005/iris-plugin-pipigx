@@ -947,7 +947,11 @@ mod tests {
         assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
         assert_eq!(page.entries[4].id, MARK_EYE_FOLDER_ID);
         assert_eq!(page.entries[5].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[5].actions.len(), 1);
+        assert_eq!(page.entries[5].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(page.entries[5].actions[0].label, "分享视频地址");
         assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
+        assert!(page.entries[6].actions.is_empty());
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
