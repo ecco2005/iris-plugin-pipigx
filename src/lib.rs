@@ -234,24 +234,42 @@ impl Plugin {
                             if folder_id.as_deref() == Some(feed::ACCOUNT_ENTRY_ID) {
                                 return Ok(vec![Self::account_modal(state)]);
                             }
-                            let refresh_view = folder_id
-                                .as_deref()
-                                .is_some_and(|id| id == feed::REFRESH_FOLDER_ID);
-                            if folder_id.is_some() && !refresh_view {
-                                return Ok(vec![source_error(
-                                    request_id,
-                                    "推荐内容没有这个子目录",
-                                    SourceErrorKind::Config,
-                                    None,
-                                )]);
+                            if folder_id.as_deref() == Some(feed::HISTORY_FOLDER_ID) {
+                                return Self::begin_history_browse(host, state, request_id);
+                            }
+                            if let Some(folder) = folder_id.as_deref() {
+                                let activity = match folder {
+                                    feed::LIKED_FOLDER_ID => Some((ActivityKind::Liked, "我的点赞")),
+                                    feed::FAVORITES_FOLDER_ID => {
+                                        Some((ActivityKind::Favorites, "我的收藏"))
+                                    }
+                                    feed::MARK_EYE_FOLDER_ID => Some((ActivityKind::MarkEye, "插眼")),
+                                    _ => None,
+                                };
+                                if let Some((kind, title)) = activity {
+                                    return Self::begin_personal_list(
+                                        host,
+                                        state,
+                                        request_id,
+                                        kind,
+                                        folder.to_owned(),
+                                        title,
+                                        page.as_deref(),
+                                    );
+                                }
+                                if folder != feed::REFRESH_FOLDER_ID {
+                                    return Ok(vec![source_error(
+                                        request_id,
+                                        "皮皮搞笑个人列表没有这个子目录",
+                                        SourceErrorKind::Config,
+                                        None,
+                                    )]);
+                                }
                             }
                             if should_reset_recommendation_session(
                                 folder_id.as_deref(),
                                 page.as_deref(),
                             ) {
-                                // Every visit to the recommendation root starts a new feed.
-                                // A non-empty page cursor is the only path that continues
-                                // the current session for ordinary downward pagination.
                                 reset_recommendation_session(state);
                             }
                             match recommendation_page_request(state, page.as_deref()) {
