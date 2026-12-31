@@ -2214,7 +2214,8 @@ mod tests {
             referer: "https://h5.ippzone.com/pp/post/123".to_owned(),
         };
 
-        super::Plugin::record_played_media(&mut host, &mut state, media);
+        let record_commands = super::Plugin::record_played_media(&mut host, &mut state, media);
+        assert!(record_commands.is_empty());
         assert_eq!(state.play_history.len(), 1);
         assert!(!state.history_loaded);
 
@@ -2242,7 +2243,7 @@ mod tests {
         assert_eq!(state.play_history.len(), 1);
         assert_eq!(state.play_history[0].post_id, "123");
 
-        let (_write_operation, write_task) = host.pop();
+        let (write_operation, write_task) = host.pop();
         assert!(matches!(
             write_task,
             Task::SecretWrite {
@@ -2253,7 +2254,66 @@ mod tests {
                 && value.as_deref().is_some_and(|raw| raw.contains(r#""post_id":"123""#))
                 && value.as_deref().is_some_and(|raw| raw.contains(r#""media_id":"9001""#))
         ));
-        let _ = read_operation;
+        let write_commands = super::Plugin::complete_history_write(
+            &mut host,
+            &mut state,
+            json!({"ok":{"stored":true,"revision":null}}),
+            super::HistoryContinuation {
+                request_id: None,
+                kind: super::HistoryTaskKind::Write,
+            },
+        )
+        .unwrap();
+        assert!(write_commands.is_empty());
+        assert!(state.history_pending.is_empty());
+        let _ = (read_operation, write_operation);
+    }
+
+    #[test]
+    fn failed_or_corrupt_history_reads_never_overwrite_saved_records() {
+        use iris_plugin_sdk::{serde_json::json, testing::MockHost};
+
+        for result in [
+            json!({"error":{"code":-1,"message":"secret read denied"}}),
+            json!({"ok":{"store_value":"not valid json","revision":null}}),
+            json!({"ok":{"store_value":"{}","revision":null}}),
+        ] {
+            let mut host = MockHost::default();
+            let mut state = super::WindowState::default();
+            let media = feed::FeedMedia {
+                post_id: "123".to_owned(),
+                media_id: "9001".to_owned(),
+                index: 0,
+                url: "https://video03.szsttkj.com/video/test.mp4".to_owned(),
+                cover: None,
+                title: "测试视频".to_owned(),
+                description: "测试视频".to_owned(),
+                author: None,
+                kind: MediaKind::Video,
+                referer: "https://h5.ippzone.com/pp/post/123".to_owned(),
+            };
+            let commands = super::Plugin::record_played_media(&mut host, &mut state, media);
+            assert!(commands.is_empty());
+            let (_read_operation, _read_task) = host.pop();
+
+            let commands = super::Plugin::complete_history_read(
+                &mut host,
+                &mut state,
+                result,
+                super::HistoryContinuation {
+                    request_id: None,
+                    kind: super::HistoryTaskKind::Read,
+                },
+            )
+            .unwrap();
+            assert!(!commands.is_empty(), "a history read failure should be visible");
+            assert!(!state.history_loaded, "failed reads must remain retryable");
+            assert_eq!(state.play_history.len(), 1);
+            assert!(
+                host.pop().is_err(),
+                "a failed history read must not submit a destructive empty write"
+            );
+        }
     }
 
     #[test]
