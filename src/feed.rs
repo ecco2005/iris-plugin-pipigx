@@ -92,10 +92,16 @@ pub fn parse_favorite_folders_response(
             .or_else(|| item.get("fid"))
             .or_else(|| item.get("folder_id"))
             .map(|value| {
-                value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string())
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string())
             })
             .unwrap_or_default();
-        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) || !seen.insert(id.clone()) {
+        if id.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !seen.insert(id.clone())
+        {
             continue;
         }
         let name = item
@@ -108,18 +114,29 @@ pub fn parse_favorite_folders_response(
         let post_count = item
             .get("post_count")
             .or_else(|| item.get("count"))
-            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse::<u64>().ok()))
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str()?.parse::<u64>().ok())
+            })
             .unwrap_or(0);
-        folders.push(FavoriteFolder { id, name, post_count });
+        folders.push(FavoriteFolder {
+            id,
+            name,
+            post_count,
+        });
     }
 
     let response_value = |key: &str| {
-        raw.get(key).or_else(|| raw.pointer(&format!("/data/{key}")))
+        raw.get(key)
+            .or_else(|| raw.pointer(&format!("/data/{key}")))
     };
     let more = response_value("more").is_some_and(|value| {
         value.as_bool() == Some(true)
             || value.as_i64().is_some_and(|number| number > 0)
-            || value.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
+            || value
+                .as_str()
+                .is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
     });
     let timestamp = response_value("t")
         .and_then(|value| {
@@ -897,8 +914,7 @@ mod tests {
                 "t": 987654
             }
         });
-        let (folders, more, timestamp) =
-            super::parse_favorite_folders_response(&response).unwrap();
+        let (folders, more, timestamp) = super::parse_favorite_folders_response(&response).unwrap();
         assert_eq!(folders.len(), 2);
         assert_eq!(folders[0].id, "27");
         assert_eq!(folders[0].name, "搞笑收藏");
