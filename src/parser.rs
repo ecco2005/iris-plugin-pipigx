@@ -588,7 +588,7 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
     Ok(posts)
 }
 
-fn normalize_feed_media_url(raw: &str) -> Result<String, String> {
+pub fn normalize_feed_media_url(raw: &str) -> Result<String, String> {
     let mut parsed = Url::parse(raw).map_err(|_| "媒体地址格式无效".to_owned())?;
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     let trusted = host == "ippzone.com"
