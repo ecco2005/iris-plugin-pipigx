@@ -76,7 +76,6 @@ struct HistoryContinuation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActivityKind {
-    Liked,
     LikedPosts,
     LikedReviews,
     Favorites,
@@ -924,7 +923,7 @@ impl Plugin {
             }
         };
         let (endpoint, extra) = match kind {
-            ActivityKind::Liked | ActivityKind::LikedPosts | ActivityKind::LikedReviews => {
+            ActivityKind::LikedPosts => {
                 let offset = cursor
                     .get("offset")
                     .and_then(Value::as_u64)
@@ -937,6 +936,16 @@ impl Plugin {
                         "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
                         "scenes_type": 4
                     }),
+                )
+            }
+            ActivityKind::LikedReviews => {
+                let next_cb = cursor
+                    .get("next_cb")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                (
+                    "/user/get_user_like_reviews",
+                    json!({"next_cb": next_cb}),
                 )
             }
             ActivityKind::Favorites => {
@@ -1566,7 +1575,7 @@ impl Plugin {
                 let cursor_value = activity_cursor(Some(&cursor), kind)
                     .unwrap_or_else(|_| json!({"kind": activity_kind_key(kind)}));
                 let next_cursor = match kind {
-                    ActivityKind::Liked | ActivityKind::LikedPosts | ActivityKind::LikedReviews => {
+                    ActivityKind::LikedPosts => {
                         if !more {
                             None
                         } else {
@@ -1578,8 +1587,22 @@ impl Plugin {
                                 .filter(|offset| *offset > current)
                                 .unwrap_or_else(|| current.saturating_add(response_list_len(&value) as u64));
                             (next > current).then(|| {
-                                json!({"kind": "liked", "offset": next}).to_string()
+                                json!({"kind": "liked_posts", "offset": next}).to_string()
                             })
+                        }
+                    }
+                    ActivityKind::LikedReviews => {
+                        let next_cb = response_string(&value, "next_cb").unwrap_or_default();
+                        if more && !next_cb.is_empty() {
+                            Some(
+                                json!({
+                                    "kind": "liked_reviews",
+                                    "next_cb": next_cb
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            None
                         }
                     }
                     ActivityKind::Favorites => {
@@ -1739,7 +1762,6 @@ impl Plugin {
 
 fn activity_kind_key(kind: ActivityKind) -> &'static str {
     match kind {
-        ActivityKind::Liked => "liked",
         ActivityKind::LikedPosts => "liked_posts",
         ActivityKind::LikedReviews => "liked_reviews",
         ActivityKind::Favorites => "favorites",
