@@ -320,6 +320,7 @@ impl Plugin {
                         ..
                     } => {
                         if let Some(media) = state.feed_media.get(&entry_id).cloned() {
+                            Self::record_played_media(host, state, media.clone());
                             let kind = match media.kind {
                                 parser::MediaKind::Video => SourceEntryKind::Video,
                                 parser::MediaKind::Image => SourceEntryKind::Photo,
@@ -1250,6 +1251,9 @@ impl Plugin {
         operation_id: Id,
         result: Value,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if let Some(history_pending) = state.history_pending.remove(&operation_id) {
+            return Self::complete_history_read(host, state, result, history_pending);
+        }
         if let Some(secret_pending) = state.secret_pending.remove(&operation_id) {
             return Self::complete_secret_read(host, state, result, secret_pending);
         }
@@ -1392,6 +1396,7 @@ impl Plugin {
             PendingKind::GuestRegister { .. }
                 | PendingKind::RecommendFeed { .. }
                 | PendingKind::PasswordLogin { .. }
+                | PendingKind::PersonalList { .. }
         );
         let response_bytes = if encrypted {
             let content_type =
@@ -1526,6 +1531,89 @@ impl Plugin {
                     page: Box::new(page),
                 }])
             }
+            PendingKind::PersonalList {
+                kind,
+                folder_id,
+                title,
+                cursor,
+            } => {
+                let posts = match parser::parse_activity_response(&value) {
+                    Ok(posts) => posts,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
+                let more = response_has_more(&value);
+                let cursor_value = activity_cursor(Some(&cursor), kind)
+                    .unwrap_or_else(|_| json!({"kind": activity_kind_key(kind)}));
+                let next_cursor = match kind {
+                    ActivityKind::Liked => {
+                        if !more {
+                            None
+                        } else {
+                            let current = cursor_value
+                                .get("offset")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0);
+                            let next = response_u64(&value, "offset")
+                                .filter(|offset| *offset > current)
+                                .unwrap_or_else(|| current.saturating_add(response_list_len(&value) as u64));
+                            (next > current).then(|| {
+                                json!({"kind": "liked", "offset": next}).to_string()
+                            })
+                        }
+                    }
+                    ActivityKind::Favorites => {
+                        let next_cb = response_string(&value, "next_cb").unwrap_or_default();
+                        if more && !next_cb.is_empty() {
+                            Some(json!({"kind": "favorites", "next_cb": next_cb}).to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    ActivityKind::MarkEye => {
+                        let next_cb = response_string(&value, "next_cb").unwrap_or_default();
+                        if more && !next_cb.is_empty() {
+                            let sort = response_string(&value, "sort").unwrap_or_default();
+                            Some(
+                                json!({
+                                    "kind": "mark_eye",
+                                    "next_cb": next_cb,
+                                    "sort": sort
+                                })
+                                .to_string(),
+                            )
+                        } else {
+                            None
+                        }
+                    }
+                };
+                let no_items = posts.is_empty();
+                let (page, cached) =
+                    feed::build_personal_page(posts, next_cursor, folder_id, &title);
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
+                }
+                while state.feed_media.len() > 512 {
+                    let Some(oldest) = state.feed_media.keys().next().cloned() else {
+                        break;
+                    };
+                    state.feed_media.remove(&oldest);
+                }
+                let mut commands = vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id,
+                    page: Box::new(page),
+                }];
+                if no_items {
+                    commands.push(ui::toast("这个列表暂时没有可播放的视频或图片"));
+                }
+                Ok(commands)
+            }
             PendingKind::Resolve {
                 referer,
                 post_id,
@@ -1554,6 +1642,28 @@ impl Plugin {
                     parser::MediaKind::Video => SourceEntryKind::Video,
                     parser::MediaKind::Image => SourceEntryKind::Photo,
                 };
+                let media_index = post
+                    .media
+                    .iter()
+                    .position(|candidate| candidate.id == item.id)
+                    .unwrap_or(0);
+                let history_item = feed::FeedMedia {
+                    post_id: post_id.clone(),
+                    media_id: item.id.clone(),
+                    index: media_index,
+                    url: item.url.clone(),
+                    cover: item.cover.clone(),
+                    title: if post.text.is_empty() {
+                        post.title.clone()
+                    } else {
+                        post.text.clone()
+                    },
+                    description: post.text.clone(),
+                    author: post.author.clone(),
+                    kind: item.kind,
+                    referer: referer.clone(),
+                };
+                Self::record_played_media(host, state, history_item);
                 let resource = RemoteResource {
                     url: item.url.clone(),
                     headers: vec![
