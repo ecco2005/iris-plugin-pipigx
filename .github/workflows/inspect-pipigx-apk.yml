@@ -23,8 +23,8 @@ jobs:
           echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
           sha256sum /tmp/pipigx.apk
           file /tmp/pipigx.apk
-          unzip -l /tmp/pipigx.apk | head -80
-          unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*[.]dex|AndroidManifest.xml|/lib/.*[.]so' | head -60 || true
+          unzip -l /tmp/pipigx.apk | sed -n '1,80p'
+          unzip -l /tmp/pipigx.apk | grep -E 'classes[0-9]*[.]dex|AndroidManifest.xml|/lib/.*[.]so' | sed -n '1,60p' || true
 
       - name: Install Java 17 for JADX
         uses: actions/setup-java@v4
