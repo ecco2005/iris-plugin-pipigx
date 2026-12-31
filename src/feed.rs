@@ -14,6 +14,7 @@ use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
+pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
@@ -626,7 +627,15 @@ pub fn build_feed_page(
                 badge: Some(label.to_owned()),
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
-                actions: Vec::new(),
+                actions: if media.kind == MediaKind::Video {
+                    vec![EntryActionSpec {
+                        id: SHARE_VIDEO_ACTION_ID.to_owned(),
+                        label: "分享视频地址".to_owned(),
+                        icon: Some("share".to_owned()),
+                    }]
+                } else {
+                    Vec::new()
+                },
                 playable_folder: false,
             });
             cached.push((
