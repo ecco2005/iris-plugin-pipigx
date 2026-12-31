@@ -723,6 +723,38 @@ mod tests {
     }
 
     #[test]
+    fn parses_official_liked_comment_list_parent_posts() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "review": {
+                        "id": 9001,
+                        "content": "这是我点赞过的评论"
+                    },
+                    "like_ct": 1780000000,
+                    "post": {
+                        "id": "905987639842",
+                        "content": "评论关联的视频帖子",
+                        "imgs": [{ "id": "2540185755", "video": 1 }],
+                        "videos": {
+                            "2540185755": {
+                                "urlsrc": "https://video03.szsttkj.com/video/liked-review-test.mp4"
+                            }
+                        }
+                    }
+                }],
+                "more": 1,
+                "next_cb": "next-liked-comment-page"
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
     fn empty_personal_activity_list_is_a_valid_empty_result() {
         let data = json!({ "ret": 1, "data": { "list": [], "more": 0 } });
         assert!(super::parse_activity_response(&data).unwrap().is_empty());
