@@ -721,9 +721,10 @@ pub fn build_personal_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID,
-        build_feed_page, guest_request_body, parse_guest_response, recommend_page_request,
-        recommend_request_body,
+        ACCOUNT_ACTION_ID, FAVORITES_FOLDER_ID, GuestIdentity, HISTORY_FOLDER_ID,
+        LIKED_FOLDER_ID, MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID,
+        REFRESH_FOLDER_ID, build_feed_page, guest_request_body, parse_guest_response,
+        recommend_page_request, recommend_request_body,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
