@@ -45,6 +45,7 @@ struct WindowState {
     crypto: Option<crypto::CryptoSession>,
     guest: Option<feed::GuestIdentity>,
     feed_session_id: Option<String>,
+    feed_tab: Option<String>,
     /// Upstream cursor to use when the source is reopened at its root.
     feed_cursor: Option<String>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
@@ -100,6 +101,7 @@ enum PendingKind {
     RecommendFeed {
         next_cursor: String,
         folder_id: Option<String>,
+        tab: String,
     },
     Resolve {
         referer: String,
@@ -253,7 +255,7 @@ impl Plugin {
                         folder_id,
                         query,
                         page,
-                        ..
+                        filters,
                     } => {
                         if source_id == feed::SOURCE_ID {
                             if folder_id.as_deref() == Some(feed::ACCOUNT_ENTRY_ID) {
@@ -304,12 +306,20 @@ impl Plugin {
                                     )]);
                                 }
                             }
+                            let selected_tab = feed::normalize_feed_tab(
+                                filters
+                                    .get(feed::FEED_TAB_FILTER_ID)
+                                    .map(String::as_str)
+                                    .or(state.feed_tab.as_deref()),
+                            );
                             if should_reset_recommendation_session(
                                 folder_id.as_deref(),
                                 page.as_deref(),
-                            ) {
+                            ) || state.feed_tab.as_deref() != Some(selected_tab)
+                            {
                                 reset_recommendation_session(state);
                             }
+                            state.feed_tab = Some(selected_tab.to_owned());
                             match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => Self::begin_feed_browse(
                                     host,
@@ -872,7 +882,8 @@ impl Plugin {
                 )]);
             }
         };
-        let body = feed::recommend_request_body(&guest, session_id, direction, timestamp);
+        let tab = state.feed_tab.as_deref().unwrap_or("推荐");
+        let body = feed::recommend_request_body(&guest, session_id, direction, tab, timestamp);
         Self::begin_encrypted_http(
             host,
             state,
@@ -882,6 +893,7 @@ impl Plugin {
             PendingKind::RecommendFeed {
                 next_cursor,
                 folder_id,
+                tab: tab.to_owned(),
             },
             guest.mid,
         )
@@ -1551,6 +1563,7 @@ impl Plugin {
             PendingKind::RecommendFeed {
                 next_cursor,
                 folder_id,
+                tab,
             } => {
                 let posts = match parser::parse_recommend_response(&value) {
                     Ok(posts) => posts,
@@ -1566,8 +1579,13 @@ impl Plugin {
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
-                let (page, cached) =
-                    feed::build_feed_page(posts, next_cursor, folder_id, state.account_logged_in);
+                let (page, cached) = feed::build_feed_page(
+                    posts,
+                    next_cursor,
+                    folder_id,
+                    state.account_logged_in,
+                    &tab,
+                );
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
                 }
