@@ -447,8 +447,13 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
         return;
     };
 
+    // The current Android API represents "videos" as an object keyed by media ID,
+    // not necessarily as an array. Accept both shapes or video-only favorites are
+    // silently discarded before the normal media parser sees them.
     let has_media_fields = object.get("imgs").is_some_and(Value::is_array)
-        || object.get("videos").is_some_and(Value::is_array);
+        || object.get("videos").is_some_and(|videos| {
+            videos.is_array() || videos.is_object()
+        });
     let has_identity = ["id", "_id", "pid", "post_id"]
         .iter()
         .any(|key| object.contains_key(*key));
@@ -755,6 +760,30 @@ mod tests {
         let posts = super::parse_activity_response(&data).unwrap();
         assert_eq!(posts.len(), 1);
         assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
+    fn parses_video_only_activity_posts_when_videos_is_an_object() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639843",
+                    "content": "只有 videos 对象的视频收藏",
+                    "videos": {
+                        "2540185756": {
+                            "urlsrc": "https://video03.szsttkj.com/video/video-only-favorite.mp4"
+                        }
+                    }
+                }],
+                "more": 0
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639843");
+        assert_eq!(posts[0].media.len(), 1);
         assert_eq!(posts[0].media[0].kind, MediaKind::Video);
     }
 
