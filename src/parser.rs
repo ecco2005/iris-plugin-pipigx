@@ -695,6 +695,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_personal_activity_posts_inside_nested_comment_records() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "compose_comment": {
+                        "comment_id": 9001,
+                        "origin_post": {
+                            "id": "905987639842",
+                            "content": "插眼关联的视频",
+                            "imgs": [{ "id": "2540185755", "video": 1 }],
+                            "videos": {
+                                "2540185755": {
+                                    "urlsrc": "https://video03.szsttkj.com/video/mark-eye-test.mp4"
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+    }
+
+    #[test]
+    fn empty_personal_activity_list_is_a_valid_empty_result() {
+        let data = json!({ "ret": 1, "data": { "list": [], "more": 0 } });
+        assert!(super::parse_activity_response(&data).unwrap().is_empty());
+    }
+
+    #[test]
     fn rejects_untrusted_recommendation_media_hosts() {
         let data = json!({
             "data": { "list": [{
