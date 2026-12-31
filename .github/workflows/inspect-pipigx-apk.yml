@@ -74,6 +74,37 @@ jobs:
           fi
           echo "JADX_DECOMPILE_STEP_FINISHED_WITH_CODE=$jadx_status"
 
+      - name: Trace post comment models to the network API
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/ui/postdetail/comment/CommentDetailModel.java" \
+            "$SRC/ui/postdetail/comment/CommentDetailActivity.java" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java" \
+            "$SRC/ui/slide/FragmentPostDetail.java" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java" \
+            "$SRC/json/post/PostReviewListJson.java" \
+            "$SRC/json/comment/CommentDetailJson.java" \
+            "$SRC/json/comment/CommentListJson.java" \
+            "$SRC/json/comment/CommentChildData.java" \
+            "$SRC/data/CommentBean.java"; do
+            if [ -f "$file" ]; then
+              echo "=== TARGET SOURCE: $file ($(wc -l < "$file") lines) ==="
+              grep -nE 'subscribe|request|postReview|review|comment|page|cursor|offset|limit|load|fetch|api|model|media|video|image|serverImages|next|last' "$file" \
+                | sed -n '1,180p' || true
+            else
+              echo "=== TARGET SOURCE MISSING: $file ==="
+            fi
+          done
+          echo '=== NON-JSON CLASSES REFERENCING COMMENT RESPONSE TYPES ==='
+          grep -RIlE 'PostReviewListJson|CommentDetailJson|CommentListJson|CommentChildData' "$SRC" \
+            | grep -v '/json/' | sed -n '1,100p' || true
+          echo '=== API INTERFACES WITH REVIEW OR COMMENT METHODS ==='
+          find "$SRC" -type f \( -iname '*Api.java' -o -iname '*Service.java' \) -print0 \
+            | xargs -0 grep -nEi '(@(GET|POST|PUT|HTTP)|review|comment|reply)' \
+            | sed -n '1,240p' || true
       - name: Extract comment, review and media API references
         shell: bash
         run: |
