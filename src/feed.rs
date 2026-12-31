@@ -784,6 +784,7 @@ pub fn build_personal_page(
         next_cursor.clone().unwrap_or_default(),
         Some(folder_id),
         true,
+        "推荐",
     );
     page.entries.retain(|entry| entry.id != REFRESH_FOLDER_ID);
     page.title = title.to_owned();
@@ -835,6 +836,7 @@ mod tests {
             &guest,
             "feed-session",
             "up",
+            "推荐",
             1_798_448_396_791,
         ))
         .unwrap();
@@ -955,7 +957,8 @@ mod tests {
                 },
             ],
         };
-        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, media) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
         assert_eq!(page.entries.len(), 7);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
@@ -997,6 +1000,7 @@ mod tests {
             "down:3".to_owned(),
             Some(REFRESH_FOLDER_ID.to_owned()),
             false,
+            "推荐",
         );
 
         assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
@@ -1066,7 +1070,8 @@ mod tests {
                 cover: None,
             }],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, cached) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         let entry = page
             .entries
             .iter()
