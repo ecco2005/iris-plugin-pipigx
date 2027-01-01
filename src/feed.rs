@@ -560,35 +560,6 @@ pub fn build_feed_page(
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
-    if folder_id.is_none() {
-        entries.extend([
-            personal_folder_entry(
-                LIKED_FOLDER_ID,
-                "我的点赞",
-                "你点过赞的帖子",
-                "读取已登录皮皮搞笑账号的点赞列表。",
-            ),
-            personal_folder_entry(
-                FAVORITES_FOLDER_ID,
-                "我的收藏",
-                "你收藏过的帖子",
-                "读取皮皮搞笑账号收藏过的视频和图片。",
-            ),
-            personal_folder_entry(
-                HISTORY_FOLDER_ID,
-                "浏览历史",
-                "Iris 中播放过的皮皮内容",
-                "仅记录通过 Iris 这个插件实际打开过的皮皮搞笑视频和图片；不读取官方 App 的本机私有历史。",
-            ),
-            personal_folder_entry(
-                MARK_EYE_FOLDER_ID,
-                "插眼",
-                "你标记过的帖子/评论",
-                "读取皮皮搞笑账号的插眼记录。",
-            ),
-        ]);
-    }
-
     for post in posts {
         let post_text = crate::parser::sanitize_source_text(&post.text, 512, false);
         let author = post
@@ -724,19 +695,33 @@ pub fn build_feed_page(
         authenticated: true,
         auth_hint: None,
         filters: if folder_id.is_none() || folder_id.as_deref() == Some(REFRESH_FOLDER_ID) {
-            vec![SourceFilter {
-                id: FEED_TAB_FILTER_ID.to_owned(),
-                label: "分类".to_owned(),
-                options: FEED_TABS
-                    .iter()
-                    .map(|value| SelectOption {
-                        value: (*value).to_owned(),
-                        label: (*value).to_owned(),
-                    })
-                    .collect(),
-                selected: Some(tab.to_owned()),
-                required: true,
-            }]
+            vec![
+                SourceFilter {
+                    id: FEED_TAB_FILTER_ID.to_owned(),
+                    label: "分类".to_owned(),
+                    options: FEED_TABS
+                        .iter()
+                        .map(|value| SelectOption {
+                            value: (*value).to_owned(),
+                            label: (*value).to_owned(),
+                        })
+                        .collect(),
+                    selected: Some(tab.to_owned()),
+                    required: true,
+                },
+                SourceFilter {
+                    id: PERSONAL_FILTER_ID.to_owned(),
+                    label: "个人".to_owned(),
+                    options: vec![
+                        SelectOption { value: "likes".to_owned(), label: "我的点赞".to_owned() },
+                        SelectOption { value: "favorites".to_owned(), label: "我的收藏".to_owned() },
+                        SelectOption { value: "history".to_owned(), label: "浏览历史".to_owned() },
+                        SelectOption { value: "mark_eye".to_owned(), label: "插眼".to_owned() },
+                    ],
+                    selected: None,
+                    required: false,
+                },
+            ]
         } else {
             Vec::new()
         },
