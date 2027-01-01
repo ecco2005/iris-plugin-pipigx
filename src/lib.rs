@@ -133,6 +133,10 @@ enum PendingKind {
         title: String,
         cursor: String,
     },
+    Comments {
+        post_id: String,
+        page_index: u32,
+    },
 }
 
 impl Plugin {
@@ -290,6 +294,11 @@ impl Plugin {
                                 }]);
                             }
                             if let Some(folder) = folder_id.as_deref() {
+                                if let Some(post_id) = folder.strip_prefix(feed::COMMENTS_FOLDER_PREFIX) {
+                                    return Self::begin_comments_browse(
+                                        host, state, request_id, post_id, page.as_deref(),
+                                    );
+                                }
                                 let activity = match folder {
                                     feed::LIKED_POSTS_FOLDER_ID => {
                                         Some((ActivityKind::LikedPosts, "我的点赞 · 帖子"))
@@ -925,6 +934,70 @@ impl Plugin {
                 tab: tab.to_owned(),
             },
             guest.mid,
+        )
+    }
+
+    fn begin_comments_browse<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        post_id: &str,
+        requested_cursor: Option<&str>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let post_id_num = match post_id.parse::<u64>() {
+            Ok(id) if id > 0 => id,
+            _ => return Ok(vec![source_error(
+                request_id, "评论列表的帖子 ID 无效", SourceErrorKind::Config, None,
+            )]),
+        };
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                request_id, "皮皮搞笑会话尚未建立，请先打开推荐列表", SourceErrorKind::Network, None,
+            )]);
+        };
+        if state.crypto.is_none() {
+            match crypto::CryptoSession::new(host) {
+                Ok(session) => state.crypto = Some(session),
+                Err(error) => return Ok(vec![source_error(
+                    request_id, format!("初始化皮皮搞笑加密会话失败：{error:?}"),
+                    SourceErrorKind::Network, None,
+                )]),
+            }
+        }
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(value) => value,
+            Err(error) => return Ok(vec![source_error(
+                request_id, format!("读取 Iris 系统时间失败：{error:?}"),
+                SourceErrorKind::Network, None,
+            )]),
+        };
+        let cursor: Value = match requested_cursor.filter(|v| !v.is_empty()) {
+            Some(raw) => match iris_plugin_sdk::serde_json::from_str(raw) {
+                Ok(value) => value,
+                Err(_) => return Ok(vec![source_error(
+                    request_id, "评论列表分页游标无效", SourceErrorKind::Config, None,
+                )]),
+            },
+            None => json!({}),
+        };
+        let page_index = cursor.get("page").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let next_cb = cursor.get("next_cb").and_then(Value::as_str);
+        let fields = comments::reviews_v2_fields(comments::ReviewsV2Request {
+            post_id: post_id_num,
+            page: page_index as i32,
+            next_cb,
+            review_ids: &[],
+            sort: "",
+            page_source: None,
+            first_page_fullplayer: false,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        let body = feed::activity_request_body(&guest, timestamp, fields);
+        Self::begin_encrypted_http(
+            host, state, request_id, &format!("{}/review/reviewsV2", feed::API_BASE),
+            body, PendingKind::Comments { post_id: post_id.to_owned(), page_index }, guest.mid,
         )
     }
 
@@ -1606,6 +1679,7 @@ impl Plugin {
                 | PendingKind::RecommendFeed { .. }
                 | PendingKind::PasswordLogin { .. }
                 | PendingKind::PersonalList { .. }
+                | PendingKind::Comments { .. }
         );
         let response_bytes = if encrypted {
             let content_type =
@@ -1746,6 +1820,25 @@ impl Plugin {
                 Ok(vec![HostCommand::ProvideSourcePage {
                     request_id: pending.request_id,
                     page: Box::new(page),
+                }])
+            }
+            PendingKind::Comments { post_id, page_index } => {
+                let comments = match parser::parse_review_response(&value) {
+                    Ok(page) => page,
+                    Err(message) => return Ok(vec![pending_error(
+                        pending.request_id, false, message, SourceErrorKind::NotFound,
+                    )]),
+                };
+                let (page, cached) = build_comments_page(&post_id, page_index, comments);
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
+                }
+                while state.feed_media.len() > 512 {
+                    let Some(oldest) = state.feed_media.keys().next().cloned() else { break; };
+                    state.feed_media.remove(&oldest);
+                }
+                Ok(vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id, page: Box::new(page),
                 }])
             }
             PendingKind::PersonalList {
