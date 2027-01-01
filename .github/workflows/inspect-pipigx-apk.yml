@@ -108,11 +108,14 @@ jobs:
           grep -RniE 'class ServerImageBean|class VideoBean|@SerializedName\("(url|urlsrc|urlext|h5url|video|server_images|imgs|images)"\)' \
             "$SRC/data" "$SRC/json" | sed -n '1,200p' || true
           echo '=== SERVER IMAGE / VIDEO MODEL FILES ==='
-          find "$SRC" -type f \\( -iname '*ServerImage*' -o -iname '*VideoBean*' \\) -print
-          while IFS= read -r file; do
-            echo "=== MEDIA MODEL $file ==="
-            grep -nE 'class |@SerializedName|public .*;' "$file" | sed -n '1,180p' || true
-          done < <(find "$SRC" -type f \\( -iname '*ServerImage*' -o -iname '*VideoBean*' \\))
+          find "$SRC" -type f -iname '*ServerImage*' -print || true
+          find "$SRC" -type f -iname '*VideoBean*' -print || true
+          for file in "$SRC"/data/post/ServerImageBean.java "$SRC"/data/post/ServerVideoBean.java; do
+            if [ -f "$file" ]; then
+              echo "=== MEDIA MODEL $file ==="
+              grep -nE 'class |@SerializedName|public .*;' "$file" | sed -n '1,180p' || true
+            fi
+          done
           echo '=== COMMENT SERVICE ADAPTERS / REPOSITORIES ==='
           grep -RIlE 'postReviewList|flat_sub_reviews|sub_reviews_v3|CommentService|PostDetailService' "$SRC" \
             | grep -v '/api/' | sed -n '1,100p' || true
