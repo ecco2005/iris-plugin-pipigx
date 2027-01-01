@@ -463,7 +463,7 @@ pub fn recommend_request_body(
         "auto": 0,
         "tab": tab,
         "direction": direction,
-        "c_types": [211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27],
+        "c_types": [1, 103, 104, 105, 215, 401, 501, 109, 111],
         "audio": 1,
         "buss_name": "global_rec",
         "h_ua": H_UA,
@@ -839,6 +839,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(feed_body["direction"], "up");
+        assert_eq!(
+            feed_body["c_types"],
+            json!([1, 103, 104, 105, 215, 401, 501, 109, 111])
+        );
         assert_eq!(feed_body["tab"], "推荐");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
