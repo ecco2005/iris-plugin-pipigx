@@ -187,25 +187,44 @@ async function main() {
     ] },
   }));
   const blobId = addBlob(feedBody);
-  const pageCommands = callEvent(windowEvent({
+  const feedCommands = callEvent(windowEvent({
     event: 'completed', operation_id: feedRead.id, generation,
     result: { ok: { eof: true, text: false, blob: blobId } },
   }), 'FeedBodyCompleted');
+  assert.deepEqual(feedCommands, []);
 
+  // The root page waits for a bounded first-comment preview request per video post.
+  const previewStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/review/reviewsV2'),
+    'first-comment preview HttpStart',
+  );
+  const previewRead = completeHttpStart(
+    previewStart.id, previewStart.task.url, 9004, 'CommentPreviewHttpStartCompleted',
+  );
+  const pageCommands = completeRead(
+    previewRead.id, 9004,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      data: { list: [
+        { id: 555, review: '这条评论值得一看', mname: '评论皮友', subreviewcnt: 0, imgs: [] },
+      ], more: 0, next_cb: '' },
+    })),
+    'CommentPreviewBodyCompleted',
+  );
   assert.equal(pageCommands.length, 1);
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 4);
+  assert.equal(page.entries.length, 3);
   assert.equal(page.entries[0].kind, 'video');
   assert.deepEqual(page.entries[0].actions, [
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+    { id: 'open_post_comments', label: '评论：这条评论值得一看', icon: 'message-circle' },
   ]);
-  assert.equal(page.entries[1].id, 'comments:123');
-  assert.equal(page.entries[2].kind, 'photo');
-  assert.equal(page.entries[3].id, 'comments:124');
-  assert.equal(page.entries[3].kind, 'folder');
+  assert.equal(page.entries[1].kind, 'photo');
+  assert.equal(page.entries[2].id, 'comments:124');
+  assert.equal(page.entries[2].kind, 'folder');
   assert.equal(page.filters.length, 3);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
@@ -230,6 +249,15 @@ async function main() {
   const feedRequestCountBeforeComments = submittedTasks.filter(x =>
     x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
   ).length;
+  const openCommentCommands = callEvent(windowEvent({
+    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
+    entry_id: 'feed:123:9001:0', action_id: 'open_post_comments',
+  }), 'ClickVideoCommentButton');
+  assert.equal(openCommentCommands.length, 1);
+  assert.equal(openCommentCommands[0].command, 'open_source_folder');
+  assert.equal(openCommentCommands[0].source_id, 'recommend');
+  assert.equal(openCommentCommands[0].folder_id, 'comments:123');
+
   callEvent(windowEvent({
     event: 'source_browse', request_id: '120', source_id: 'recommend',
     folder_id: 'comments:123', page: null, query: null, filters: {},
