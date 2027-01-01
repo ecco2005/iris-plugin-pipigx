@@ -249,6 +249,13 @@ jobs:
           nl -ba "$ACT" | sed -n '420,535p'
           nl -ba "$ACT" | sed -n '1450,1545p'
           nl -ba "$ACT" | sed -n '1715,1810p'
+          echo '=== ActivityPostComment comment-ID extraction / cursor-anchor helper ==='
+          nl -ba "$ACT" | sed -n '1630,1705p'
+          echo '=== ActivityPostComment first-page call, page reload and next-page trigger ==='
+          grep -nE 'm0\\(|\\.O\\(|a2\\(|nextCB|preRid|pre_rid|loadMore|loadFirstReviewList' "$ACT" | sed -n '1,260p' || true
+          echo '=== Parent class source and d2 override/inherited list builder ==='
+          grep -nE 'class PostCommentParentActivity| d2\\(|d2\\(|List<Long>|reviewIdList|commentList|rids' "$PARENT" | sed -n '1,260p' || true
+          nl -ba "$PARENT" | sed -n '1,520p' | grep -E -C 8 'd2\\(|reviewIdList|rids|commentList|List<Long>' | sed -n '1,440p' || true
           echo '=== PostDetailViewModel sort defaults and request methods ==='
           nl -ba "$VM" | sed -n '1,100p'
           nl -ba "$VM" | sed -n '455,585p'
