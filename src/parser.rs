@@ -498,10 +498,17 @@ pub fn parse_review_response(raw: &Value) -> Result<ParsedCommentPage, String> {
     parse_comment_page(raw, "next_cb")
 }
 
-/// Parse a comment-detail or child-reply page returned by /review/sub_reviews_v3
-/// or /review/flat_sub_reviews. These responses use an offset cursor.
+/// Parse the nested comment-detail page returned by /review/sub_reviews
+/// or /review/sub_reviews_v3. CommentDetailJson advances using its offset field.
 pub fn parse_comment_detail_response(raw: &Value) -> Result<ParsedCommentPage, String> {
     parse_comment_page(raw, "offset")
+}
+
+/// Parse replies returned by /review/flat_sub_reviews.
+/// The Android client deserializes this endpoint as PostReviewListJson, whose
+/// pagination cursor is next_cb (not the offset used by CommentDetailJson).
+pub fn parse_flat_sub_reviews_response(raw: &Value) -> Result<ParsedCommentPage, String> {
+    parse_comment_page(raw, "next_cb")
 }
 
 fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPage, String> {
@@ -1304,6 +1311,33 @@ mod tests {
         assert_eq!(page.comments[0].author.as_deref(), Some("回复作者"));
         assert_eq!(page.comments[0].parent_id.as_deref(), Some("71001"));
         assert_eq!(page.next_cursor.as_deref(), Some("20"));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn parses_flat_sub_review_reply_page_with_next_cb_cursor() {
+        let data = json!({
+            "ret": 1,
+            "list": [{
+                "id": 71004,
+                "mid": 8283,
+                "mname": "楼中楼作者",
+                "review": "这是第二层回复",
+                "prid": 71001,
+                "psid": 71001,
+                "subreviewcnt": 0,
+                "imgs": []
+            }],
+            "more": 1,
+            "next_cb": "reply-cursor-2",
+            "pre_rid": 71004
+        });
+
+        let page = super::parse_flat_sub_reviews_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].author.as_deref(), Some("楼中楼作者"));
+        assert_eq!(page.comments[0].parent_id.as_deref(), Some("71001"));
+        assert_eq!(page.next_cursor.as_deref(), Some("reply-cursor-2"));
         assert!(page.has_more);
     }
 
