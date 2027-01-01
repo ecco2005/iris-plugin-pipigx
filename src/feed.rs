@@ -455,16 +455,18 @@ pub fn password_login_request_body(
 /// used by the Android home feed. The second tuple item is the request "tab"
 /// (mEname); the first is the request "filter" (mType).
 fn native_feed_type(tab: &str) -> (&'static str, &str) {
+    // Android passes NavigatorTag.ename as "filter" and NavigatorTag.name as
+    // "tab". FragmentHome compares ename with FeedTypeConstants.getEname().
     match tab {
-        "关注" => ("attention", "follow"),
-        "推荐" => ("recommend", "all"),
-        "图文" => ("recommend", "imgtxt"),
-        "视频" => ("recommend", "video"),
-        "直播" => ("living", "live"),
-        "播单" => ("bodan", "bodan"),
-        // "皮友拍" is a newer/custom tab not present in the APK's FeedTypeConstants enum.
-        // Keep its supplied identifier for now, but do not send a Chinese UI label.
-        _ => ("recommend", "piyoupai"),
+        "关注" => ("follow", "关注"),
+        "推荐" => ("all", "推荐"),
+        "图文" => ("imgtxt", "图文"),
+        "视频" => ("video", "视频"),
+        "直播" => ("live", "直播"),
+        "播单" => ("bodan", "播单"),
+        // "皮友拍" is a dynamic/custom NavigatorTag; its native ename is not
+        // included in FeedTypeConstants, so use the recommendation fallback.
+        _ => ("all", tab),
     }
 }
 
@@ -481,7 +483,7 @@ pub fn recommend_request_body(
         "auto": 0,
         "tab": native_tab,
         "direction": direction,
-        "c_types": [1, 103, 104, 105, 215, 401, 501, 109, 111],
+        "c_types": [211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27],
         "audio": 1,
         "buss_name": "global_rec",
         "h_ua": H_UA,
@@ -860,9 +862,10 @@ mod tests {
         assert_eq!(feed_body["filter"], "recommend");
         assert_eq!(
             feed_body["c_types"],
-            json!([1, 103, 104, 105, 215, 401, 501, 109, 111])
+            json!([211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27])
         );
-        assert_eq!(feed_body["tab"], "all");
+        assert_eq!(feed_body["filter"], "all");
+        assert_eq!(feed_body["tab"], "推荐");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
@@ -879,12 +882,12 @@ mod tests {
             pw: String::new(),
         };
         for (label, expected_filter, expected_tab) in [
-            ("关注", "attention", "follow"),
-            ("推荐", "recommend", "all"),
-            ("图文", "recommend", "imgtxt"),
-            ("视频", "recommend", "video"),
-            ("直播", "living", "live"),
-            ("播单", "bodan", "bodan"),
+            ("关注", "follow", "关注"),
+            ("推荐", "all", "推荐"),
+            ("图文", "imgtxt", "图文"),
+            ("视频", "video", "视频"),
+            ("直播", "live", "直播"),
+            ("播单", "bodan", "播单"),
         ] {
             let body: serde_json::Value = serde_json::from_str(
                 &super::recommend_request_body(&guest, "s", "up", label, 1),
@@ -892,6 +895,12 @@ mod tests {
             assert_eq!(body["filter"], expected_filter, "{label}");
             assert_eq!(body["tab"], expected_tab, "{label}");
         }
+        let live: serde_json::Value = serde_json::from_str(
+            &super::recommend_request_body(&guest, "s", "up", "直播", 1),
+        )
+        .unwrap();
+        assert_eq!(live["filter"], "live");
+        assert_eq!(live["tab"], "直播");
     }
 
     #[test]
