@@ -218,40 +218,41 @@ jobs:
           echo '=== Candidate request key constants and obfuscated field aliases ==='
           grep -RInE 'keyProcessId|@SerializedName\(TombstoneParser.keyProcessId\)|report.c.a.E1' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,180p' || true
 
-      - name: Resolve normal comment-screen sort selector
+      - name: Resolve normal comment-screen sort selector and parent defaults
         shell: bash
         run: |
           set -euo pipefail
           SRC=/tmp/pipigx-src/sources
           ACT="$SRC/cn/xiaochuankeji/zuiyouLite/ui/slide/newStyle/activity/ActivityPostComment.java"
-          echo '=== ActivityPostComment d2 references and nearby state ==='
-          grep -nE 'd2\\(|sort|Sort|reviewSort|sortType|sort_type|order' "$ACT" | sed -n '1,240p' || true
-          echo '=== Exact d2 method declarations across decompiled source ==='
-          grep -RInE '(^|[[:space:]])(public|protected|private)[^;{}]*[[:space:]]d2[[:space:]]*\\(' "$SRC" --include='*.java' | sed -n '1,160p' || true
-          echo '=== All d2 call sites in comment-related classes ==='
-          grep -RInE 'd2[[:space:]]*\\(' "$SRC/cn/xiaochuankeji/zuiyouLite/ui" --include='*.java' | grep -Ei 'comment|review|postdetail|slide' | sed -n '1,240p' || true
-          echo '=== Sort selector constants and enum-like declarations ==='
-          grep -RInE 'sort.*(hot|time|new|ct)|((hot|time|new|ct).*)sort|排序|最新|最热|按时间|评论排序' "$SRC/cn/xiaochuankeji/zuiyouLite" --include='*.java' | grep -Ei 'comment|review|sort' | sed -n '1,280p' || true
-          echo '=== Activity class declaration / inherited type ==='
-          sed -n '1,130p' "$ACT" | grep -v '@Metadata' || true
-          echo '=== Comment activity source containing any declared d2 method ==='
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          root = Path("/tmp/pipigx-src/sources")
-          for p in root.rglob("*.java"):
-              try:
-                  lines = p.read_text(errors="ignore").splitlines()
-              except Exception:
-                  continue
-              hits = [i for i, line in enumerate(lines) if re.search(r"\\bd2\\s*\\(", line) and re.search(r"\\b(public|protected|private)\\b", line)]
-              if not hits:
-                  continue
-              print(f"=== {p} ===")
-              for i in hits[:8]:
-                  a, b = max(0, i-8), min(len(lines), i+28)
-                  for j in range(a,b):
-                      print(f"{j+1}: {lines[j]}")
-          PY
+          PARENT="$SRC/cn/xiaochuankeji/zuiyouLite/ui/slide/newStyle/activity/PostCommentParentActivity.java"
+          SORTCFG="$SRC/cn/xiaochuankeji/zuiyouLite/json/config/ReviewsSortConfig.java"
+          VM="$SRC/cn/xiaochuankeji/zuiyouLite/ui/postdetail/PostDetailViewModel.java"
+          echo '=== ActivityPostComment superclass and d2 call sites ==='
+          grep -nF 'd2(' "$ACT" || true
+          grep -nE 'class ActivityPostComment|sortInfos|ReviewsSortConfig|SortInfo|sortInfo|firstPagePostReviewListJson' "$ACT" | sed -n '1,260p' || true
+          echo '=== Parent activity class and sort-related methods ==='
+          if [ -f "$PARENT" ]; then
+            nl -ba "$PARENT" | sed -n '1,360p' | grep -E -C 5 'd2\\(|sort|Sort|ReviewsSortConfig|SortInfo|PostReviewListJson|PostDetailViewModel' | sed -n '1,420p' || true
+          else
+            find "$SRC" -name '*PostCommentParentActivity*' -print
+            grep -RInF 'd2(' "$SRC/cn/xiaochuankeji/zuiyouLite/ui" --include='*.java' | sed -n '1,220p' || true
+          fi
+          echo '=== Exact d2 declarations and callers ==='
+          grep -RInF 'd2(' "$SRC" --include='*.java' | sed -n '1,260p' || true
+          echo '=== ReviewsSortConfig model ==='
+          if [ -f "$SORTCFG" ]; then
+            nl -ba "$SORTCFG" | sed -n '1,260p'
+          else
+            find "$SRC" -name '*ReviewsSortConfig*' -print
+          fi
+          echo '=== Activity sort selection and pagination ==='
+          nl -ba "$ACT" | sed -n '420,535p'
+          nl -ba "$ACT" | sed -n '1450,1545p'
+          nl -ba "$ACT" | sed -n '1715,1810p'
+          echo '=== PostDetailViewModel sort defaults and request methods ==='
+          nl -ba "$VM" | sed -n '1,100p'
+          nl -ba "$VM" | sed -n '455,585p'
+          echo '=== Any page-source sort config usage ==='
+          grep -RInE 'ReviewsSortConfig|sortInfo\\.sort|f29519p|preRid|pre_rid|nextCB' "$SRC/cn/xiaochuankeji/zuiyouLite" --include='*.java' | sed -n '1,320p' || true
       - name: Complete focused source inspection
         run: echo "Focused APK inspection completed"
