@@ -2662,6 +2662,7 @@ iris_plugin_sdk::export_typed_plugin!(Plugin, |plugin, event| {
 
 #[cfg(test)]
 mod tests {
+    use crate::parser;
     use super::{
         build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
         share_request_body,
