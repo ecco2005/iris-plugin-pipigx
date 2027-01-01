@@ -43,7 +43,7 @@ The APK inspection now resolves both previously unknown pieces:
 - `com.hihonor.adsdk.adsconversiontools.report.c.a.E1` is the literal JSON key `sort` (the Honor SDK source declares `E1 = "sort"`).
 - `d1.a.i(json, obj)` resolves a `PageSourceBean` and conditionally adds `from_page` = bean.from and `cur_page` = bean.page. It adds `root_page: "fullplayer"` when page is `fullplayer` or `fullplayerdetail`, or when page is `reviewdetail` opened from either full-player page. If `getIsBodan() == 1`, it also sets `from: "playlist"`.
 
-The Rust helper now emits the verified `sort` key and can merge these page-source fields only when the caller supplies verified context. The authenticated comment browse handler is still not connected.
+The Rust helper emits the verified `sort` key and can merge page-source fields only when the caller supplies verified context. The plugin now connects each post's `comments:<post_id>` folder to the encrypted `/review/reviewsV2` request, parses the first-level list, and exposes comment image/video assets as separate Iris entries. It carries the returned `next_cb` into the next request. The request currently sends an empty `sort` value because the APK's `ActivityPostComment.d2()` selected value has not yet been recovered; the key is confirmed, but the value is intentionally not guessed.
 
 ## Flat reply call chain
 
@@ -61,7 +61,7 @@ The APK's concrete builder writes these request fields:
 }
 ```
 
-`pid` is the post ID, `prid` is the parent comment ID, and `next_cb` is omitted on the first page (the Java builder only adds it when non-empty). The plugin now has a tested endpoint-field builder for this exact mapping.
+`pid` is the post ID, `prid` is the parent comment ID, and `next_cb` is omitted on the first page (the Java builder only adds it when non-empty). The plugin has a tested endpoint-field builder for this exact mapping. Comment entries are navigable folders (`comment:<post_id>:<comment_id>`); opening one submits the encrypted flat-reply request and parses the returned `PostReviewListJson`. Reply media is exposed as separate playable entries, and `next_cb` is retained for reply pagination. Nested replies can be opened recursively through the same folder route, but their real-world depth/response behavior still needs device validation.
 
 ## Nested/detail reply call chain
 
@@ -96,7 +96,7 @@ The APK's `CommentBean` serialization includes:
 - `imgs` and `svideos` for comment media;
 - reply collections such as `reply_reviews` / `subreview`.
 
-The plugin parser already has separate response parsers for first-level comments, detail replies, and flat replies. The missing implementation work is to add the authenticated/encrypted comment HTTP request state, connect the `comments:<post_id>` folder to it, and cache comment media separately from the post's media rows.
+The plugin parser already has separate response parsers for first-level comments, detail replies, and flat replies. Implemented in the current PR: encrypted request continuations exist for first-level comments and flat replies; comment and reply media are cached independently from the post's own media rows. Remaining validation is to confirm the server's actual response shape, media resolution, cursor progression, and nested-reply behavior in Iris on a real device. The `sort` field's runtime value for the normal comments screen also remains to be recovered.
 
 ## Implementation guardrail
 
