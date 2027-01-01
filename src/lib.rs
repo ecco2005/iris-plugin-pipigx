@@ -2547,6 +2547,39 @@ mod tests {
     };
 
     #[test]
+    fn comment_video_entries_are_playable_and_shareable() {
+        let comments = crate::parser::ParsedCommentPage {
+            comments: vec![crate::parser::ParsedComment {
+                id: "71001".to_owned(),
+                author: Some("评论作者".to_owned()),
+                text: "评论中的视频".to_owned(),
+                parent_id: None,
+                reply_count: 2,
+                media: vec![MediaItem {
+                    kind: MediaKind::Video,
+                    id: "81001".to_owned(),
+                    url: "https://video03.szsttkj.com/comment/81001.mp4".to_owned(),
+                    cover: Some("https://file.ippzone.com/img/frame/id/81001".to_owned()),
+                }],
+            }],
+            next_cursor: None,
+            has_more: false,
+        };
+
+        let (page, cached) = super::build_comments_page("12345", 0, comments);
+        assert_eq!(page.entries.len(), 2);
+        let video = &page.entries[1];
+        assert_eq!(video.kind, SourceEntryKind::Video);
+        assert_eq!(video.actions.len(), 2);
+        assert_eq!(video.actions[0].id, feed::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(video.actions[1].id, feed::SHARE_POST_ACTION_ID);
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].0, video.id);
+        assert_eq!(cached[0].1.url, "https://video03.szsttkj.com/comment/81001.mp4");
+        assert_eq!(cached[0].1.referer, "https://h5.ippzone.com/pp/post/12345");
+    }
+
+    #[test]
     fn first_playback_loads_existing_history_before_persisting_new_item() {
         use iris_plugin_sdk::{
             api::v2::task::{CredentialBucket, Task},
