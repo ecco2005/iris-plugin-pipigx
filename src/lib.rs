@@ -3625,7 +3625,7 @@ mod tests {
         let page = build_prompt_page();
         assert_eq!(page.source_id, feed::SOURCE_ID);
         assert!(page.entries.is_empty());
-        assert_eq!(page.title, "皮皮搞笑分享播放");
+        assert_eq!(page.title, "分享链接");
         assert!(page.auth_hint.is_none());
         assert!(
             page.breadcrumbs
@@ -3643,7 +3643,7 @@ mod tests {
         assert!(
             page.breadcrumbs
                 .iter()
-                .any(|crumb| crumb.label.contains("粘贴完整的皮皮搞笑分享链接"))
+                .any(|crumb| crumb.label.contains("搜索框") && crumb.label.contains("分享链接"))
         );
     }
 
