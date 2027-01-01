@@ -38,9 +38,12 @@ The APK's concrete `z7.c.i` request builder (called by `z7.c.h`) now confirms th
 | `audio` | constant `1` |
 | `rids` | review ID list, only when non-empty |
 
-The sort/context string is written under the third-party constant `com.hihonor.adsdk.adsconversiontools.report.c.a.E1`; its literal key is still unresolved. The builder also calls `d1.a.i(json, obj)` to merge shared context fields. The exact behavior of that helper is being inspected separately. Do not guess either unresolved portion.
+The APK inspection now resolves both previously unknown pieces:
 
-A matching Rust helper, `reviews_v2_fields`, has now been added with tests for the confirmed fields and cursor precedence. It deliberately leaves the obfuscated sort/context key optional and does not fabricate the `d1.a.i` context fields. This helper is a parameter-mapping unit only; the authenticated comment browse handler is still not connected.
+- `com.hihonor.adsdk.adsconversiontools.report.c.a.E1` is the literal JSON key `sort` (the Honor SDK source declares `E1 = "sort"`).
+- `d1.a.i(json, obj)` resolves a `PageSourceBean` and conditionally adds `from_page` = bean.from and `cur_page` = bean.page. It adds `root_page: "fullplayer"` when page is `fullplayer` or `fullplayerdetail`, or when page is `reviewdetail` opened from either full-player page. If `getIsBodan() == 1`, it also sets `from: "playlist"`.
+
+The Rust helper now emits the verified `sort` key and can merge these page-source fields only when the caller supplies verified context. The authenticated comment browse handler is still not connected.
 
 ## Flat reply call chain
 
@@ -81,7 +84,7 @@ The exact confirmed request-body mapping from `l7.a.b` is:
 | `scenes_type` | constant `3` |
 | unresolved SDK constant | `str`; one call site supplies `"ct"` |
 
-The remaining unresolved item in this builder is the literal JSON key behind `com.hihonor.adsdk.adsconversiontools.report.c.a.E1`. It is not safe to guess this key. The call sites also show that the normal thread/detail response advances with `offset`, and child-reply loading stores an offset per parent comment.
+The Honor SDK constant is confirmed as `sort`. This builder also calls `d1.a.i`, so the optional page-source fields described above are merged when a PageSourceBean is available. The call sites show that the normal thread/detail response advances with `offset`, and child-reply loading stores an offset per parent comment.
 
 ## Comment model fields already used by the parser
 
