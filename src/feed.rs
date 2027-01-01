@@ -575,7 +575,7 @@ pub fn build_feed_page(
             } else if post.media.len() == 1 {
                 crate::parser::sanitize_source_text(&post_text, 900, true)
             } else {
-                let excerpt = crate::parser::sanitize_source_text(&post_text, 500, true);
+                let excerpt = crate::parser::sanitize_source_text(&post_text, 700, true);
                 format!("{} · {label} {}", excerpt, index + 1)
             };
             let referer = format!("https://h5.ippzone.com/pp/post/{}", post.id);
@@ -657,10 +657,7 @@ pub fn build_feed_page(
             description: Some(if post_text.is_empty() {
                 "打开这条帖子的评论区，查看评论文字以及评论里的图片和视频。".to_owned()
             } else {
-                format!(
-                    "原帖：{}",
-                    crate::parser::sanitize_source_text(&post_text, 700, true)
-                )
+                crate::parser::sanitize_source_text(&format!("原帖：{post_text}"), 512, false)
             }),
             watched_ratio: None,
             actions: Vec::new(),
