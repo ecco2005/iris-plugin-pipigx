@@ -617,34 +617,66 @@ fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPa
             }
         }
 
-        // Some comments expose their video-only payload without an accompanying imgs array.
-        if media.is_empty() {
-            if let Some(video_map) = videos.and_then(Value::as_object) {
-                for (media_id, video) in video_map {
-                    if media_id.is_empty() {
-                        continue;
-                    }
-                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
-                        .iter()
-                        .find_map(|key| video.get(*key).and_then(Value::as_str))
-                        .filter(|value| !value.is_empty())
-                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
-                        .and_then(|value| normalize_feed_media_url(value).ok());
-                    let Some(url) = url else { continue };
-                    let cover = video
-                        .get("cover_urls")
-                        .and_then(Value::as_array)
-                        .and_then(|values| values.first())
-                        .and_then(Value::as_str)
-                        .and_then(|value| normalize_feed_media_url(value).ok())
-                        .or_else(|| cover_url(media_id));
-                    media.push(MediaItem {
-                        kind: MediaKind::Video,
-                        id: media_id.clone(),
-                        url,
-                        cover,
-                    });
+        // Video payloads can exist beside ordinary images, not only in a
+        // video-only comment. Add every video not already emitted from imgs.
+        if let Some(video_map) = videos.and_then(Value::as_object) {
+            for (media_id, video) in video_map {
+                if media_id.is_empty()
+                    || !media_id.bytes().all(|byte| byte.is_ascii_digit())
+                    || media.iter().any(|item| item.id == *media_id)
+                {
+                    continue;
                 }
+                let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+                    .iter()
+                    .find_map(|key| video.get(*key).and_then(Value::as_str))
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+                    .and_then(|value| normalize_feed_media_url(value).ok());
+                let Some(url) = url else { continue };
+                let cover = video
+                    .get("cover_urls")
+                    .and_then(Value::as_array)
+                    .and_then(|values| values.first())
+                    .and_then(Value::as_str)
+                    .and_then(|value| normalize_feed_media_url(value).ok())
+                    .or_else(|| cover_url(media_id));
+                media.push(MediaItem {
+                    kind: MediaKind::Video,
+                    id: media_id.clone(),
+                    url,
+                    cover,
+                });
+            }
+        } else if let Some(video_list) = videos.and_then(Value::as_array) {
+            for video in video_list {
+                let media_id = video.get("id").map(value_as_id).unwrap_or_default();
+                if media_id.is_empty()
+                    || !media_id.bytes().all(|byte| byte.is_ascii_digit())
+                    || media.iter().any(|item| item.id == media_id)
+                {
+                    continue;
+                }
+                let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+                    .iter()
+                    .find_map(|key| video.get(*key).and_then(Value::as_str))
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+                    .and_then(|value| normalize_feed_media_url(value).ok());
+                let Some(url) = url else { continue };
+                let cover = video
+                    .get("cover_urls")
+                    .and_then(Value::as_array)
+                    .and_then(|values| values.first())
+                    .and_then(Value::as_str)
+                    .and_then(|value| normalize_feed_media_url(value).ok())
+                    .or_else(|| cover_url(&media_id));
+                media.push(MediaItem {
+                    kind: MediaKind::Video,
+                    id: media_id,
+                    url,
+                    cover,
+                });
             }
         }
 
@@ -1282,6 +1314,38 @@ mod tests {
         assert_eq!(
             comment.media[1].url,
             "https://video03.szsttkj.com/comment/81002.mp4"
+        );
+    }
+
+    #[test]
+    fn keeps_video_payload_when_comment_also_contains_images() {
+        let data = json!({
+            "list": [{
+                "id": 71010,
+                "review": "图文和视频混合评论",
+                "imgs": [{
+                    "id": 81010,
+                    "video": 0,
+                    "url": "https://file.ippzone.com/comment/81010.jpg"
+                }],
+                "videos": {
+                    "81011": {
+                        "url": "https://video03.szsttkj.com/comment/81011.mp4"
+                    }
+                }
+            }],
+            "more": 0
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].media.len(), 2);
+        assert_eq!(page.comments[0].media[0].kind, MediaKind::Image);
+        assert_eq!(page.comments[0].media[1].kind, MediaKind::Video);
+        assert_eq!(page.comments[0].media[1].id, "81011");
+        assert_eq!(
+            page.comments[0].media[1].url,
+            "https://video03.szsttkj.com/comment/81011.mp4"
         );
     }
 
