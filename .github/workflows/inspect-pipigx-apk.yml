@@ -11,13 +11,16 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - name: Download the APK supplied for development
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --retry-delay 4 --connect-timeout 20 --max-time 180 \
+          # This host is slow and often drops the 187 MB APK transfer after a few minutes.
+          # Resume the partial file rather than restarting from byte zero on every retry.
+          curl --fail --location --retry 12 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 30 --max-time 0 --continue-at - \
             'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
             --output /tmp/pipigx.apk
           echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
