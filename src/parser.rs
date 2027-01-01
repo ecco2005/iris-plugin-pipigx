@@ -511,6 +511,101 @@ pub fn parse_flat_sub_reviews_response(raw: &Value) -> Result<ParsedCommentPage,
     parse_comment_page(raw, "next_cb")
 }
 
+fn push_comment_video(media: &mut Vec<MediaItem>, media_id: &str, video: &Value) {
+    if media_id.is_empty()
+        || !media_id.bytes().all(|byte| byte.is_ascii_digit())
+        || media.iter().any(|item| item.id == media_id)
+    {
+        return;
+    }
+
+    let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+        .iter()
+        .find_map(|key| video.get(*key).and_then(Value::as_str))
+        .filter(|value| !value.is_empty())
+        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+        .and_then(|value| normalize_feed_media_url(value).ok());
+    let Some(url) = url else { return };
+    let cover = video
+        .get("cover_urls")
+        .and_then(Value::as_array)
+        .and_then(|values| values.first())
+        .and_then(Value::as_str)
+        .and_then(|value| normalize_feed_media_url(value).ok())
+        .or_else(|| cover_url(media_id));
+    media.push(MediaItem {
+        kind: MediaKind::Video,
+        id: media_id.to_owned(),
+        url,
+        cover,
+    });
+}
+
+fn append_comment_video_payloads(videos: Option<&Value>, media: &mut Vec<MediaItem>) {
+    let Some(videos) = videos else { return };
+    if let Some(video_map) = videos.as_object() {
+        for (media_id, video) in video_map {
+            push_comment_video(media, media_id, video);
+        }
+    } else if let Some(video_list) = videos.as_array() {
+        for video in video_list {
+            let media_id = video.get("id").map(value_as_id).unwrap_or_default();
+            push_comment_video(media, &media_id, video);
+        }
+    }
+}
+
+fn append_comment_media_bucket(
+    images: Option<&Value>,
+    videos: Option<&Value>,
+    comment_id: &str,
+    media: &mut Vec<MediaItem>,
+) {
+    if let Some(images) = images.and_then(Value::as_array) {
+        for (index, image) in images.iter().enumerate() {
+            let media_id = image
+                .get("id")
+                .or_else(|| image.get("media_id"))
+                .or_else(|| image.get("image_id"))
+                .map(value_as_id)
+                .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+                .unwrap_or_else(|| format!("{comment_id}{index:03}"));
+            if media.iter().any(|item| item.id == media_id) {
+                continue;
+            }
+
+            let is_video = image.get("video").is_some_and(|value| {
+                value.as_bool() == Some(true)
+                    || value.as_i64() == Some(1)
+                    || value.as_str() == Some("1")
+                    || value.is_object()
+            }) || image
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.eq_ignore_ascii_case("video"));
+
+            if is_video {
+                if let Some(video) = video_for_id(videos, &media_id) {
+                    push_comment_video(media, &media_id, video);
+                }
+            } else if let Some(url) = image_url(image, &media_id)
+                .and_then(|value| normalize_feed_media_url(&value).ok())
+            {
+                media.push(MediaItem {
+                    kind: MediaKind::Image,
+                    id: media_id,
+                    url,
+                    cover: None,
+                });
+            }
+        }
+    }
+
+    // The video maps also contain standalone video records that do not have
+    // a matching placeholder in the image array; retain those after the images.
+    append_comment_video_payloads(videos, media);
+}
+
 fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPage, String> {
     let list = raw
         .pointer("/data/list")
@@ -557,128 +652,22 @@ fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPa
             .map(|value| sanitize_source_text(value, 512, true))
             .filter(|value| !value.is_empty());
 
-        let imgs = item.get("imgs").and_then(Value::as_array);
-        let videos = item.get("videos").or_else(|| item.get("svideos"));
         let mut media = Vec::new();
-        if let Some(imgs) = imgs {
-            for (index, img) in imgs.iter().enumerate() {
-                let media_id = img
-                    .get("id")
-                    .or_else(|| img.get("media_id"))
-                    .or_else(|| img.get("image_id"))
-                    .map(value_as_id)
-                    .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
-                    .unwrap_or_else(|| format!("{id}{index:03}"));
-                let is_video = img.get("video").is_some_and(|value| {
-                    value.as_bool() == Some(true)
-                        || value.as_i64() == Some(1)
-                        || value.as_str() == Some("1")
-                        || value.is_object()
-                }) || img
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value.eq_ignore_ascii_case("video"));
-
-                if is_video {
-                    let Some(video) = video_for_id(videos, &media_id) else {
-                        continue;
-                    };
-                    let url = [ "urlsrc", "url", "urlext", "h5url", "urlwm" ]
-                        .iter()
-                        .find_map(|key| video.get(*key).and_then(Value::as_str))
-                        .filter(|value| !value.is_empty())
-                        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str));
-                    let Some(url) = url.and_then(|value| normalize_feed_media_url(value).ok()) else {
-                        continue;
-                    };
-                    let cover = video
-                        .get("cover_urls")
-                        .and_then(Value::as_array)
-                        .and_then(|values| values.first())
-                        .and_then(Value::as_str)
-                        .and_then(|value| normalize_feed_media_url(value).ok())
-                        .or_else(|| cover_url(&media_id));
-                    media.push(MediaItem {
-                        kind: MediaKind::Video,
-                        id: media_id,
-                        url,
-                        cover,
-                    });
-                } else if let Some(url) = image_url(img, &media_id)
-                    .and_then(|value| normalize_feed_media_url(&value).ok())
-                {
-                    media.push(MediaItem {
-                        kind: MediaKind::Image,
-                        id: media_id,
-                        url,
-                        cover: None,
-                    });
-                }
-            }
-        }
-
-        // Video payloads can exist beside ordinary images, not only in a
-        // video-only comment. Add every video not already emitted from imgs.
-        if let Some(video_map) = videos.and_then(Value::as_object) {
-            for (media_id, video) in video_map {
-                if media_id.is_empty()
-                    || !media_id.bytes().all(|byte| byte.is_ascii_digit())
-                    || media.iter().any(|item| item.id == *media_id)
-                {
-                    continue;
-                }
-                let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
-                    .iter()
-                    .find_map(|key| video.get(*key).and_then(Value::as_str))
-                    .filter(|value| !value.is_empty())
-                    .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
-                    .and_then(|value| normalize_feed_media_url(value).ok());
-                let Some(url) = url else { continue };
-                let cover = video
-                    .get("cover_urls")
-                    .and_then(Value::as_array)
-                    .and_then(|values| values.first())
-                    .and_then(Value::as_str)
-                    .and_then(|value| normalize_feed_media_url(value).ok())
-                    .or_else(|| cover_url(media_id));
-                media.push(MediaItem {
-                    kind: MediaKind::Video,
-                    id: media_id.clone(),
-                    url,
-                    cover,
-                });
-            }
-        } else if let Some(video_list) = videos.and_then(Value::as_array) {
-            for video in video_list {
-                let media_id = video.get("id").map(value_as_id).unwrap_or_default();
-                if media_id.is_empty()
-                    || !media_id.bytes().all(|byte| byte.is_ascii_digit())
-                    || media.iter().any(|item| item.id == media_id)
-                {
-                    continue;
-                }
-                let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
-                    .iter()
-                    .find_map(|key| video.get(*key).and_then(Value::as_str))
-                    .filter(|value| !value.is_empty())
-                    .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
-                    .and_then(|value| normalize_feed_media_url(value).ok());
-                let Some(url) = url else { continue };
-                let cover = video
-                    .get("cover_urls")
-                    .and_then(Value::as_array)
-                    .and_then(|values| values.first())
-                    .and_then(Value::as_str)
-                    .and_then(|value| normalize_feed_media_url(value).ok())
-                    .or_else(|| cover_url(&media_id));
-                media.push(MediaItem {
-                    kind: MediaKind::Video,
-                    id: media_id,
-                    url,
-                    cover,
-                });
-            }
-        }
+        // CommentBean distinguishes media attached to this comment from media
+        // attached to a quoted/source comment. Keep both buckets: videos are
+        // keyed separately in the API and must not mask one another.
+        append_comment_media_bucket(
+            item.get("imgs"),
+            item.get("videos"),
+            &id,
+            &mut media,
+        );
+        append_comment_media_bucket(
+            item.get("simgs"),
+            item.get("svideos"),
+            &id,
+            &mut media,
+        );
 
         let parent_id = item
             .get("prid")
@@ -697,6 +686,7 @@ fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPa
             })
             .unwrap_or_else(|| {
                 item.get("reply_reviews")
+                    .or_else(|| item.get("subreview"))
                     .and_then(Value::as_array)
                     .map(|items| items.len() as u64)
                     .unwrap_or(0)
@@ -1382,6 +1372,79 @@ mod tests {
         assert_eq!(media[1].id, "81013");
         assert_eq!(media[2].kind, MediaKind::Video);
         assert_eq!(media[2].id, "81014");
+    }
+
+    #[test]
+    fn parses_both_direct_and_quoted_comment_media_buckets() {
+        let data = json!({
+            "data": {
+                "list": [{
+                    "id": 71020,
+                    "mname": "引用媒体作者",
+                    "review": "评论中引用了另一条评论",
+                    "imgs": [{
+                        "id": 81020,
+                        "url": "https://file.ippzone.com/comment/direct-image.jpg"
+                    }],
+                    "videos": {
+                        "81021": {
+                            "urlsrc": "https://video03.szsttkj.com/comment/direct-video.mp4"
+                        }
+                    },
+                    "simgs": [{
+                        "id": 81022,
+                        "url": "https://file.ippzone.com/comment/quoted-image.jpg"
+                    }],
+                    "svideos": {
+                        "81023": {
+                            "urlsrc": "https://video03.szsttkj.com/comment/quoted-video.mp4"
+                        }
+                    },
+                    "subreview": [{ "id": 71021 }, { "id": 71022 }]
+                }],
+                "more": 0
+            }
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        let comment = &page.comments[0];
+        assert_eq!(comment.media.len(), 4);
+        assert_eq!(comment.media[0].id, "81020");
+        assert_eq!(comment.media[0].kind, MediaKind::Image);
+        assert_eq!(comment.media[1].id, "81021");
+        assert_eq!(comment.media[1].kind, MediaKind::Video);
+        assert_eq!(comment.media[2].id, "81022");
+        assert_eq!(comment.media[2].kind, MediaKind::Image);
+        assert_eq!(comment.media[3].id, "81023");
+        assert_eq!(comment.media[3].kind, MediaKind::Video);
+        assert_eq!(comment.reply_count, 2);
+    }
+
+    #[test]
+    fn does_not_duplicate_video_ids_across_direct_and_quoted_media() {
+        let data = json!({
+            "list": [{
+                "id": 71030,
+                "imgs": [{ "id": 81030, "video": 1 }],
+                "videos": {
+                    "81030": {
+                        "url": "https://video03.szsttkj.com/comment/duplicate.mp4"
+                    }
+                },
+                "simgs": [{ "id": 81030, "video": 1 }],
+                "svideos": {
+                    "81030": {
+                        "url": "https://video03.szsttkj.com/comment/duplicate.mp4"
+                    }
+                }
+            }],
+            "more": 0
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments[0].media.len(), 1);
+        assert_eq!(page.comments[0].media[0].id, "81030");
     }
 
     #[test]
