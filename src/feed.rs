@@ -34,6 +34,7 @@ pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
 }
 pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
 pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
+pub const COMMENTS_ACTION_ID: &str = "open_post_comments";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
@@ -617,6 +618,11 @@ pub fn build_feed_page(
                             label: "复制原帖链接".to_owned(),
                             icon: Some("link".to_owned()),
                         },
+                        EntryActionSpec {
+                            id: COMMENTS_ACTION_ID.to_owned(),
+                            label: "评论".to_owned(),
+                            icon: Some("message-circle".to_owned()),
+                        },
                     ]
                 } else {
                     Vec::new()
@@ -640,8 +646,10 @@ pub fn build_feed_page(
             ));
         }
 
-        // Keep the original post's discussion separately expandable from its media rows.
-        entries.push(SourceEntry {
+        // Video posts now expose one compact comment action on the video row.
+        // Keep the folder fallback for image-only posts where no video row exists.
+        if !post.media.iter().any(|media| media.kind == MediaKind::Video) {
+            entries.push(SourceEntry {
             playback_id: None,
             details: None,
             id: format!("{COMMENTS_FOLDER_PREFIX}{}", post.id),
@@ -661,8 +669,9 @@ pub fn build_feed_page(
             }),
             watched_ratio: None,
             actions: Vec::new(),
-            playable_folder: false,
-        });
+                playable_folder: false,
+            });
+        }
     }
 
     let page = SourcePage {
