@@ -47,8 +47,9 @@ struct WindowState {
     guest: Option<feed::GuestIdentity>,
     feed_session_id: Option<String>,
     feed_tab: Option<String>,
-    /// Upstream cursor to use when the source is reopened at its root.
+    /// Upstream cursor and exact root page to restore when leaving comments/personal pages.
     feed_cursor: Option<String>,
+    recommendation_page: Option<SourcePage>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
     account_loaded: bool,
     account_logged_in: bool,
@@ -62,6 +63,7 @@ struct WindowState {
 fn reset_recommendation_session(state: &mut WindowState) {
     state.feed_session_id = None;
     state.feed_cursor = None;
+    state.recommendation_page = None;
     state.feed_media.clear();
 }
 
@@ -157,18 +159,10 @@ impl Plugin {
                 ..
             } => {
                 let browse_visible = sidebar_open && sidebar_mode == SidebarTab::Browse;
-                let reopened = self.browse_sidebar_visible == Some(false) && browse_visible;
+                // Merely reopening the Browse sidebar must not fetch a new feed.
+                // Recommendation updates are explicit through the top-bar Refresh menu.
                 self.browse_sidebar_visible = Some(browse_visible);
-                if reopened {
-                    // The sidebar can be hidden and shown again without a new SourceBrowse.
-                    // RefreshSource is harmless when another source is active; the host only
-                    // refreshes this source when it is the one currently displayed.
-                    Ok(vec![HostCommand::RefreshSource {
-                        source_id: feed::SOURCE_ID.to_owned(),
-                    }])
-                } else {
-                    Ok(Vec::new())
-                }
+                Ok(Vec::new())
             }
             HostEvent::WindowClosed { window } => {
                 self.windows.remove(&window);
@@ -320,7 +314,7 @@ impl Plugin {
                                         Some((ActivityKind::LikedReviews, "我的点赞 · 评论"))
                                     }
                                     feed::FAVORITES_FOLDER_ID => {
-                                        Some((ActivityKind::Favorites, "我的收藏"))
+                                        Some((ActivityKind::Favorites, "收藏"))
                                     }
                                     feed::MARK_EYE_FOLDER_ID => {
                                         Some((ActivityKind::MarkEye, "插眼"))
@@ -348,6 +342,48 @@ impl Plugin {
                                 }
                             }
                             if folder_id.is_none() {
+                                let selected_tab = feed::normalize_feed_tab(
+                                    filters
+                                        .get(feed::FEED_TAB_FILTER_ID)
+                                        .map(String::as_str)
+                                        .or(state.feed_tab.as_deref()),
+                                );
+                                match filters.get(feed::ACTIONS_FILTER_ID).map(String::as_str) {
+                                    Some(feed::ACCOUNT_ACTION_ID) => {
+                                        let page = state.recommendation_page.clone().unwrap_or_else(|| {
+                                            feed::build_feed_page(
+                                                Vec::new(),
+                                                state.feed_cursor.clone().unwrap_or_else(|| "down:1".to_owned()),
+                                                None,
+                                                state.account_logged_in,
+                                                selected_tab,
+                                            ).0
+                                        });
+                                        return Ok(vec![
+                                            HostCommand::ProvideSourcePage {
+                                                request_id,
+                                                page: Box::new(page),
+                                            },
+                                            Self::account_modal(state),
+                                        ]);
+                                    }
+                                    Some(feed::REFRESH_ACTION_ID) => {
+                                        reset_recommendation_session(state);
+                                        state.feed_tab = Some(selected_tab.to_owned());
+                                        return match feed::recommend_page_request(None) {
+                                            Ok((direction, next_cursor)) => Self::begin_feed_browse(
+                                                host, state, request_id, direction, next_cursor, None,
+                                            ),
+                                            Err(message) => Ok(vec![source_error(
+                                                request_id,
+                                                message,
+                                                SourceErrorKind::Config,
+                                                None,
+                                            )]),
+                                        };
+                                    }
+                                    _ => {}
+                                }
                                 match filters.get(feed::PERSONAL_FILTER_ID).map(String::as_str) {
                                     Some("likes") => {
                                         return Ok(vec![HostCommand::ProvideSourcePage {
@@ -358,7 +394,7 @@ impl Plugin {
                                     Some("favorites") => {
                                         return Self::begin_personal_list(
                                             host, state, request_id, ActivityKind::Favorites,
-                                            feed::FAVORITES_FOLDER_ID.to_owned(), "我的收藏",
+                                            feed::FAVORITES_FOLDER_ID.to_owned(), "收藏",
                                             page.as_deref(),
                                         );
                                     }
@@ -381,6 +417,21 @@ impl Plugin {
                                     .map(String::as_str)
                                     .or(state.feed_tab.as_deref()),
                             );
+                            // Returning from a comment/reply page (or revisiting the root)
+                            // restores the exact root snapshot and its row IDs/media cache.
+                            // Only a category change, a new window, or the explicit Refresh
+                            // menu action should discard this snapshot.
+                            if folder_id.is_none()
+                                && page.as_deref().is_none_or(str::is_empty)
+                                && state.feed_tab.as_deref() == Some(selected_tab)
+                            {
+                                if let Some(cached_page) = state.recommendation_page.clone() {
+                                    return Ok(vec![HostCommand::ProvideSourcePage {
+                                        request_id,
+                                        page: Box::new(cached_page),
+                                    }]);
+                                }
+                            }
                             if should_reset_recommendation_session(
                                 folder_id.as_deref(),
                                 page.as_deref(),
@@ -1898,6 +1949,7 @@ impl Plugin {
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
+                let is_root_page = folder_id.is_none();
                 let (page, cached) = feed::build_feed_page(
                     posts,
                     next_cursor,
@@ -1905,6 +1957,9 @@ impl Plugin {
                     state.account_logged_in,
                     &tab,
                 );
+                if is_root_page {
+                    state.recommendation_page = Some(page.clone());
+                }
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
                 }
