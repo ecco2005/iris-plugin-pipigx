@@ -305,6 +305,23 @@ impl Plugin {
                         filters,
                     } => {
                         if source_id == feed::SOURCE_ID {
+                            // The single visible source handles both the recommendation feed
+                            // and pasted share links. Keep the share parser behind the source's
+                            // search field instead of allocating a second top-level source.
+                            if folder_id.is_none() {
+                                if let Some(share_url) = query
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|value| !value.is_empty())
+                                {
+                                    return Self::begin_share_browse(
+                                        host,
+                                        state,
+                                        request_id,
+                                        share_url.to_owned(),
+                                    );
+                                }
+                            }
                             if folder_id.as_deref() == Some(feed::ACCOUNT_ENTRY_ID) {
                                 return Ok(vec![Self::account_modal(state)]);
                             }
@@ -662,7 +679,7 @@ impl Plugin {
                 return Ok(vec![HostCommand::ProvideSourcePage {
                     request_id,
                     page: Box::new(build_prompt_page_with_hint(
-                        "暂不支持关键词搜索。请粘贴完整的皮皮搞笑视频或图集分享链接，再按 Enter。",
+                        "此处不支持关键词搜索。请在搜索框粘贴完整的皮皮搞笑视频或图集分享链接，再按 Enter。",
                     )),
                 }]);
             }
@@ -2793,7 +2810,7 @@ fn canonical_referer(post_id: &str, mid: &str) -> String {
 
 fn build_prompt_page() -> SourcePage {
     build_prompt_page_with_hint(
-        "请在列表上方打开筛选框，粘贴完整的皮皮搞笑分享链接并按 Enter。支持视频、单图和多图图集。",
+        "在同一内容源顶部的搜索框中粘贴完整皮皮搞笑分享链接并按 Enter；支持视频、单图和多图图集。",
     )
 }
 
@@ -2801,10 +2818,10 @@ fn build_prompt_page_with_hint(hint: &str) -> SourcePage {
     SourcePage {
         siblings: Vec::new(),
         revision: None,
-        source_id: SOURCE_ID.to_owned(),
+        source_id: feed::SOURCE_ID.to_owned(),
         folder_id: None,
         parent_id: None,
-        title: "皮皮搞笑分享播放".to_owned(),
+        title: "分享链接".to_owned(),
         entries: Vec::new(),
         next_page: None,
         // This source is public and needs no login. Iris only renders auth_hint
@@ -2925,7 +2942,7 @@ fn build_share_page(
     SourcePage {
         siblings: Vec::new(),
         revision: None,
-        source_id: SOURCE_ID.to_owned(),
+        source_id: feed::SOURCE_ID.to_owned(),
         folder_id: None,
         parent_id: None,
         title: page_title,
@@ -3557,6 +3574,38 @@ mod tests {
     }
 
     #[test]
+    fn share_link_search_uses_the_single_recommendation_source() {
+        use iris_plugin_sdk::{
+            api::v2::{Generation, HostEvent, Id, task::Task},
+            testing::MockHost,
+        };
+
+        let mut plugin = super::Plugin::default();
+        let mut host = MockHost::default();
+        let event = HostEvent::Window {
+            window: Id(7),
+            generation: Generation::default(),
+            body: Box::new(HostEvent::SourceBrowse {
+                request_id: Id(8),
+                source_id: feed::SOURCE_ID.to_owned(),
+                folder_id: None,
+                query: Some("https://h5.ippzone.com/pp/post/123?pid=123&mid=42".to_owned()),
+                page: None,
+                filters: Default::default(),
+            }),
+        };
+
+        let commands = plugin.on_event(&mut host, event).unwrap();
+        assert!(commands.is_empty());
+        let (_, task) = host.pop();
+        assert!(matches!(
+            task,
+            Task::HttpStart { url, method, .. }
+                if url == super::SHARE_API_URL && method == "POST"
+        ));
+    }
+
+    #[test]
     fn builds_share_request_for_posts_with_or_without_member_id() {
         let referer = "https://h5.ippzone.com/spacey/post/123?pid=123&mid=42";
         let body = share_request_body("123", referer);
@@ -3574,7 +3623,7 @@ mod tests {
     #[test]
     fn builds_an_empty_landing_page_with_visible_usage_guidance() {
         let page = build_prompt_page();
-        assert_eq!(page.source_id, "share");
+        assert_eq!(page.source_id, feed::SOURCE_ID);
         assert!(page.entries.is_empty());
         assert_eq!(page.title, "皮皮搞笑分享播放");
         assert!(page.auth_hint.is_none());
@@ -3649,6 +3698,7 @@ mod tests {
             Some("42"),
             "https://h5.ippzone.com/pp/post/123?pid=123&mid=42",
         );
+        assert_eq!(page.source_id, feed::SOURCE_ID);
         assert_eq!(page.entries.len(), 3);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
