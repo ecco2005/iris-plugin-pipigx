@@ -575,7 +575,7 @@ pub fn build_feed_page(
             } else if post.media.len() == 1 {
                 crate::parser::sanitize_source_text(&post_text, 900, true)
             } else {
-                let excerpt = crate::parser::sanitize_source_text(&post_text, 700, true);
+                let excerpt = crate::parser::sanitize_source_text(&post_text, 500, true);
                 format!("{} · {label} {}", excerpt, index + 1)
             };
             let referer = format!("https://h5.ippzone.com/pp/post/{}", post.id);
@@ -1228,4 +1228,29 @@ mod tests {
         let decoded = super::STANDARD.decode(encoded).unwrap();
         assert_eq!(decoded.as_slice(), &bytes[..]);
     }
+    #[test]
+    fn long_post_comment_directory_description_stays_within_host_limit() {
+        let post = ParsedPost {
+            id: "123456".to_owned(),
+            title: "长文本帖子".to_owned(),
+            author: Some("皮友".to_owned()),
+            text: "长".repeat(256),
+            media: vec![MediaItem {
+                kind: MediaKind::Video,
+                id: "9001".to_owned(),
+                url: "https://video03.szsttkj.com/video/9001.mp4".to_owned(),
+                cover: None,
+            }],
+        };
+        let (page, _) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
+        let comments = page
+            .entries
+            .iter()
+            .find(|entry| entry.id == format!("{}123456", super::COMMENTS_FOLDER_PREFIX))
+            .expect("comment folder entry");
+        let description = comments.description.as_deref().expect("description");
+        assert!(description.len() <= 512, "description={} bytes", description.len());
+        assert!(page.entries.iter().filter_map(|entry| entry.description.as_ref()).all(|value| value.len() <= 512));
+    }
+
 }
