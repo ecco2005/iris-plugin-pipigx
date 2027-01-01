@@ -89,7 +89,9 @@ jobs:
             "$SRC/ui/postdetail/comment/CommentDetailModel.java:1:265" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:1:35" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:210:240" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:110:210" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:300:405" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:405:570" \
             "$SRC/ui/postdetail/PostDetailViewModel.java:570:644" \
             "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1160:1260" \
             "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1450:1645" \
