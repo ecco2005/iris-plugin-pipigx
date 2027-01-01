@@ -23,7 +23,7 @@ The first-level/flat response DTO exposes `list`, `more`, `next_cb`, and `pre_ri
 
 Verified positional meanings: post ID; page index; current `next_cb`; an optional list of review IDs; current sort value; first-page/reload boolean; and two trailing long values (zero on the initial call, the final anchor value supplied on the later call).
 
-**Still unverified:** the exact JSON property names written by `z7.c.h`. APK analysis run #19 is tasked with printing `z7/c.java`; it remains blocked at the APK download step. Keep this as a blocked mapping item rather than inventing field names.
+**Still unverified:** the exact JSON property names written by `z7.c.h`. The APK inspection workflow targets `z7/c.java` directly and prints its source after JADX completes. Keep this as an unresolved mapping item until those source lines are available; do not infer HTTP keys from positional argument names.
 
 ## Flat reply call chain
 
