@@ -273,6 +273,14 @@ jobs:
             "$SRC/ui/user/collection/FragmentCollection.java" \
             "$SRC/ui/user/collection/CollectionAdapter.java" \
             "$SRC/ui/me/MyListModel.java" \
+            "$SRC/ui/recommend/FragmentRecommend.java" \
+            "$SRC/ui/recommend/RecommendListModel.java" \
+            "$SRC/ui/home/FeedTypeConstants.java" \
+            "$SRC/ui/home/FragmentHome.java" \
+            "$SRC/ui/home/HomeChannelBar.java" \
+            "$SRC/ui/home/HomeChannelManageDialog.java" \
+            "$SRC/json/post/RecommendPostListJson.java" \
+            "$SRC/json/member/TabBean.java" \
             "/tmp/pipigx-src/sources/z7/d.java" \
             "$SRC/api/post/PostListService.java" \
             "$SRC/api/post/PostOperateService.java" \
@@ -281,6 +289,9 @@ jobs:
             "$SRC/json/post/PostListJsonUtil.java" \
             "$SRC/json/post/RecommendPostListJson.java" \
             "$SRC/data/post/PostDataBean.java" \
+            "$SRC/data/post/ServerImageBean.java" \
+            "$SRC/data/post/ServerVideoBean.java" \
+            "$SRC/data/post/ImageDataList.java" \
             "$SRC/data/post/PostVideoDataBean.java" \
             "$SRC/data/h.java"; do
             if [ -f "$file" ]; then
@@ -297,6 +308,10 @@ jobs:
           grep -RInE '"直播"|"live"|c_types|put\("tab"|tab.*直播|直播.*tab' \
             "$SRC/ui/recommend" "$SRC/ui" "$SRC/data" --include='*.java' \
             | grep -v '@Metadata' | sed -n '1,480p' || true
+                    echo '=== LIVE TAB CLASSIFICATION AND FILTER PARAMETERS ==='
+          grep -RInE '直播|live_card_data|FeedTypeConstants|tabType|tab_id|tab.*code|c_types|live.*filter|filter.*live|\"live\"' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/data" "$SRC/json" --include='*.java' \
+            | grep -v '@Metadata' | sed -n '1,700p' || true
                     echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
           grep -RInE '@(o|GET|POST)|/[^"]*(collect|collection|favorite|favourite|like)' "$SRC/api" \
             --include='*.java' | grep -Ei 'collect|collection|favorite|favourite|like|@o' | sed -n '1,360p' || true
