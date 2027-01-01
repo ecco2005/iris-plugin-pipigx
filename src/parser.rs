@@ -1111,6 +1111,90 @@ mod tests {
     }
 
     #[test]
+    fn parses_favorites_with_mixed_images_and_video_map() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639843",
+                    "content": "收藏的混合图文视频",
+                    "imgs": [
+                        { "id": "2540185757", "url": "https://file.ippzone.com/images/favorite.jpg" }
+                    ],
+                    "videos": {
+                        "2540185758": {
+                            "urlsrc": "https://video03.szsttkj.com/video/favorite-mixed.mp4"
+                        }
+                    }
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].media.len(), 2);
+        assert_eq!(posts[0].media[0].kind, MediaKind::Image);
+        assert_eq!(posts[0].media[0].id, "2540185757");
+        assert_eq!(posts[0].media[1].kind, MediaKind::Video);
+        assert_eq!(posts[0].media[1].id, "2540185758");
+    }
+
+    #[test]
+    fn parses_favorites_with_video_array_and_image_object() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639844",
+                    "content": "收藏的数组视频和对象图片",
+                    "imgs": {
+                        "2540185759": {
+                            "url": "https://file.ippzone.com/images/favorite-object.jpg"
+                        }
+                    },
+                    "videos": [{
+                        "id": "2540185760",
+                        "urlsrc": "https://video03.szsttkj.com/video/favorite-array.mp4"
+                    }]
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].media.len(), 2);
+        assert_eq!(posts[0].media[0].kind, MediaKind::Image);
+        assert_eq!(posts[0].media[0].id, "2540185759");
+        assert_eq!(posts[0].media[1].kind, MediaKind::Video);
+        assert_eq!(posts[0].media[1].id, "2540185760");
+    }
+
+    #[test]
+    fn parses_video_only_favorites_when_videos_is_an_array() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": "905987639845",
+                    "content": "只有数组视频的收藏",
+                    "videos": [{
+                        "id": "2540185761",
+                        "url": "https://video03.szsttkj.com/video/favorite-array-only.mp4"
+                    }]
+                }],
+                "more": 0
+            }
+        });
+        let posts = super::parse_activity_response(&data).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].media.len(), 1);
+        assert_eq!(posts[0].media[0].kind, MediaKind::Video);
+        assert_eq!(posts[0].media[0].id, "2540185761");
+    }
+
+    #[test]
     fn rejects_untrusted_recommendation_media_hosts() {
         let data = json!({
             "data": { "list": [{
