@@ -1350,6 +1350,41 @@ mod tests {
     }
 
     #[test]
+    fn keeps_array_shaped_video_payload_with_comment_images_without_duplicates() {
+        let data = json!({
+            "list": [{
+                "id": 71011,
+                "review": "数组视频和图片",
+                "imgs": [{
+                    "id": 81012,
+                    "url": "https://file.ippzone.com/comment/81012.jpg"
+                }, {
+                    "id": 81013,
+                    "video": 1
+                }],
+                "videos": [{
+                    "id": 81013,
+                    "url": "https://video03.szsttkj.com/comment/81013.mp4"
+                }, {
+                    "id": 81014,
+                    "url": "https://video03.szsttkj.com/comment/81014.mp4"
+                }]
+            }],
+            "more": 0
+        });
+
+        let page = super::parse_review_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        let media = &page.comments[0].media;
+        assert_eq!(media.len(), 3);
+        assert_eq!(media[0].kind, MediaKind::Image);
+        assert_eq!(media[1].kind, MediaKind::Video);
+        assert_eq!(media[1].id, "81013");
+        assert_eq!(media[2].kind, MediaKind::Video);
+        assert_eq!(media[2].id, "81014");
+    }
+
+    #[test]
     fn parses_comment_detail_reply_page_with_offset_and_nested_reply_count() {
         let data = json!({
             "ret": 1,
