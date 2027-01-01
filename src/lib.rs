@@ -999,6 +999,8 @@ impl Plugin {
             post_id: post_id_num,
             page: page_index as i32,
             next_cb,
+            // APK d2() adds only a positive getReviewId(); this generic post folder
+            // has no target comment ID, so keep the optional rids field omitted.
             review_ids: &[],
             // The APK's PostDetailViewModel defaults to "hot" unless a
             // ReviewsSortConfig.SortInfo overrides it.
