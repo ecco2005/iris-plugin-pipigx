@@ -279,6 +279,8 @@ jobs:
             "$SRC/api/user/UserService.java" \
             "$SRC/json/post/PostListJson.java" \
             "$SRC/json/post/PostListJsonUtil.java" \
+            "$SRC/json/post/RecommendPostListJson.java" \
+            "$SRC/data/post/PostDataBean.java" \
             "$SRC/data/post/PostVideoDataBean.java" \
             "$SRC/data/h.java"; do
             if [ -f "$file" ]; then
@@ -289,7 +291,13 @@ jobs:
               esac
             fi
           done
-          echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
+          echo '=== RECOMMENDATION TAB / LIVE CLASSIFICATION SOURCE ==='
+          find "$SRC/ui/recommend" "$SRC/ui" -type f -name '*.java' 2>/dev/null \
+            | grep -Ei 'recommend|home|feed|live|tab' | sort | sed -n '1,240p'
+          grep -RInE '"直播"|"live"|c_types|put\("tab"|tab.*直播|直播.*tab' \
+            "$SRC/ui/recommend" "$SRC/ui" "$SRC/data" --include='*.java' \
+            | grep -v '@Metadata' | sed -n '1,480p' || true
+                    echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
           grep -RInE '@(o|GET|POST)|/[^"]*(collect|collection|favorite|favourite|like)' "$SRC/api" \
             --include='*.java' | grep -Ei 'collect|collection|favorite|favourite|like|@o' | sed -n '1,360p' || true
           echo '=== COLLECTION API CALLERS ==='
