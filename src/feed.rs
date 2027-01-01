@@ -983,6 +983,7 @@ mod tests {
             page.filters[2].options.iter().map(|option| option.value.as_str()).collect::<Vec<_>>(),
             [ACCOUNT_ACTION_ID, REFRESH_ACTION_ID]
         );
+        assert_eq!(page.filters[2].options[1].label, "刷新列表");
         assert!(page.filters[2].required);
         assert_eq!(page.entries[0].actions.len(), 2);
         assert_eq!(page.entries[0].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
