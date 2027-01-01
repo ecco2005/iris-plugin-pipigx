@@ -1245,7 +1245,16 @@ impl Plugin {
                 )
             }
         };
-        let body = feed::activity_request_body(&guest, timestamp, extra);
+        let body = if kind == ActivityKind::Favorites {
+            // Native CollectionModel calls z7.d.e(next_cb, mid, ""), whose
+            // request body contains only these four fields before API signing.
+            feed::favorites_request_body(
+                guest.mid,
+                cursor.get("next_cb").and_then(Value::as_str).unwrap_or(""),
+            )
+        } else {
+            feed::activity_request_body(&guest, timestamp, extra)
+        };
         Self::begin_encrypted_http(
             host,
             state,
@@ -2021,7 +2030,12 @@ impl Plugin {
                 title,
                 cursor,
             } => {
-                let posts = match parser::parse_activity_response(&value) {
+                let posts_result = if kind == ActivityKind::Favorites {
+                    parser::parse_favorites_response(&value)
+                } else {
+                    parser::parse_activity_response(&value)
+                };
+                let posts = match posts_result {
                     Ok(posts) => posts,
                     Err(message) => {
                         return Ok(vec![pending_error(
