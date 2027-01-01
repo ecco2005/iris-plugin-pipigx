@@ -196,7 +196,7 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 7);
+  assert.equal(page.entries.length, 9);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
@@ -215,7 +215,19 @@ async function main() {
     ],
   );
   assert.equal(page.entries[5].kind, 'video');
-  assert.equal(page.entries[6].kind, 'photo');
+  assert.deepEqual(page.entries[5].actions, [
+    { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
+    { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+  ]);
+  assert.equal(page.entries[6].id, 'comments:123');
+  assert.equal(page.entries[7].kind, 'photo');
+  assert.equal(page.entries[8].id, 'comments:124');
+  assert.equal(page.entries[8].kind, 'folder');
+  assert.equal(page.filters.length, 1);
+  assert.equal(page.filters[0].id, 'pipi_tab');
+  assert.deepEqual(page.filters[0].options.map(option => option.label),
+    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单']);
+  assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.next_page, 'down:1');
 
   // The account action is a second button on the always-present refresh row.
