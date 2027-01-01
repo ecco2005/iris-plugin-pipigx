@@ -61,7 +61,7 @@ The APK's concrete builder writes these request fields:
 }
 ```
 
-`pid` is the post ID, `prid` is the parent comment ID, and `next_cb` is omitted on the first page (the Java builder only adds it when non-empty). The plugin has a tested endpoint-field builder for this exact mapping. Comment entries are navigable folders (`comment:<post_id>:<comment_id>`); opening one submits the encrypted flat-reply request and parses the returned `PostReviewListJson`. Reply media is exposed as separate playable entries, and `next_cb` is retained for reply pagination. Nested replies can be opened recursively through the same folder route, but their real-world depth/response behavior still needs device validation.
+`pid` is the post ID, `prid` is the parent comment ID, and `next_cb` is omitted on the first page (the Java builder only adds it when non-empty). The plugin has a tested endpoint-field builder for this exact mapping. Comment entries are navigable folders (`comment:<post_id>:<comment_id>`); opening one submits the encrypted flat-reply request and parses the returned `PostReviewListJson`. Reply media is exposed as separate playable entries, and `next_cb` is retained for reply pagination. Video payloads are collected even when the same comment also contains images; both object-keyed and array-shaped video collections are handled, with duplicate media IDs suppressed. Comment-video entries also expose direct-video and original-post copy actions. Parser regression tests cover mixed image/video comments, and a page-builder test covers playable/shareable comment-video entries. Nested replies can be opened recursively through the same folder route, but their real-world depth/response behavior still needs device validation.
 
 ## Nested/detail reply call chain
 
