@@ -776,7 +776,7 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
                 image_items.extend(items.iter().map(|image| (None, image)));
             }
             Some(Value::Object(items)) => {
-                if ["id", "media_id", "image_id", "url", "urlsrc", "video", "type"]
+                if ["id", "media_id", "image_id", "url", "urlsrc", "urls", "video", "type"]
                     .iter()
                     .any(|key| items.contains_key(*key))
                 {
