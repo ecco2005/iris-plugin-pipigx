@@ -682,7 +682,7 @@ pub fn build_feed_page(
                     label: "操作".to_owned(),
                     options: vec![
                         SelectOption { value: ACCOUNT_ACTION_ID.to_owned(), label: "登录 / 切换账号".to_owned() },
-                        SelectOption { value: REFRESH_ACTION_ID.to_owned(), label: "刷新推荐".to_owned() },
+                        SelectOption { value: REFRESH_ACTION_ID.to_owned(), label: "刷新列表".to_owned() },
                     ],
                     selected: None,
                     required: true,
