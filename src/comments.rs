@@ -25,6 +25,62 @@ pub fn flat_sub_reviews_fields(
     fields
 }
 
+/// Parameters recovered from Android's `z7.c.i` builder for
+/// `/review/reviewsV2` (called through `z7.c.h`).
+///
+/// The sort/context value is emitted under an obfuscated third-party SDK
+/// constant. Keep that key optional until the constant is resolved. The
+/// shared context object passed through `d1.a.i` is deliberately not guessed
+/// or synthesized here.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewsV2Request<'a> {
+    pub post_id: u64,
+    pub page: i32,
+    pub next_cb: Option<&'a str>,
+    pub review_ids: &'a [u64],
+    pub sort_context_key: Option<&'a str>,
+    pub sort_context_value: &'a str,
+    pub first_page_fullplayer: bool,
+    pub last_rid: Option<u64>,
+    pub jump_to_rid: Option<u64>,
+    pub pre_rid: Option<u64>,
+}
+
+/// Build only the direct, APK-confirmed fields for `/review/reviewsV2`.
+///
+/// Cursor precedence mirrors the Android builder exactly:
+/// `pre_rid` > `last_rid` > non-empty `next_cb`. `jump_to_rid` is
+/// independent. The caller must still merge the native shared context fields
+/// once `d1.a.i` has been fully mapped.
+pub fn reviews_v2_fields(request: ReviewsV2Request<'_>) -> Value {
+    let mut fields = json!({
+        "pid": request.post_id,
+        "page": request.page,
+        "scenes_type": 3,
+        "audio": 1,
+    });
+    if let Some(key) = request.sort_context_key.filter(|key| !key.is_empty()) {
+        fields[key] = json!(request.sort_context_value);
+    }
+    if let Some(id) = request.pre_rid.filter(|id| *id > 0) {
+        fields["pre_rid"] = json!(id);
+    } else if let Some(id) = request.last_rid.filter(|id| *id > 0) {
+        fields["last_rid"] = json!(id);
+    } else if let Some(cursor) = request.next_cb.filter(|cursor| !cursor.is_empty()) {
+        fields["next_cb"] = json!(cursor);
+    }
+    if let Some(id) = request.jump_to_rid.filter(|id| *id > 0) {
+        fields["jump_to_rid"] = json!(id);
+    }
+    if request.first_page_fullplayer {
+        fields["action"] = json!("fullplayer");
+    }
+    if !request.review_ids.is_empty() {
+        fields["rids"] = json!(request.review_ids);
+    }
+    fields
+}
+
 /// Parameters confirmed in Android's `l7.a.b` builder for
 /// `/review/sub_reviews_v3`.
 ///
@@ -79,6 +135,84 @@ pub fn sub_reviews_v3_fields(request: SubReviewsV3Request<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviews_v2_first_page_maps_confirmed_fields() {
+        let fields = reviews_v2_fields(ReviewsV2Request {
+            post_id: 123,
+            page: 0,
+            next_cb: Some(""),
+            review_ids: &[7, 8],
+            sort_context_key: None,
+            sort_context_value: "sort-value",
+            first_page_fullplayer: true,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        assert_eq!(fields["pid"], json!(123));
+        assert_eq!(fields["page"], json!(0));
+        assert_eq!(fields["scenes_type"], json!(3));
+        assert_eq!(fields["audio"], json!(1));
+        assert_eq!(fields["action"], json!("fullplayer"));
+        assert_eq!(fields["rids"], json!([7, 8]));
+        assert!(fields.get("next_cb").is_none());
+    }
+
+    #[test]
+    fn reviews_v2_cursor_precedence_matches_android_builder() {
+        let fields = reviews_v2_fields(ReviewsV2Request {
+            post_id: 123,
+            page: 2,
+            next_cb: Some("next"),
+            review_ids: &[],
+            sort_context_key: None,
+            sort_context_value: "",
+            first_page_fullplayer: false,
+            last_rid: Some(20),
+            jump_to_rid: Some(30),
+            pre_rid: Some(10),
+        });
+        assert_eq!(fields["pre_rid"], json!(10));
+        assert_eq!(fields["jump_to_rid"], json!(30));
+        assert!(fields.get("last_rid").is_none());
+        assert!(fields.get("next_cb").is_none());
+
+        let last = reviews_v2_fields(ReviewsV2Request {
+            post_id: 123,
+            page: 3,
+            next_cb: Some("next"),
+            review_ids: &[],
+            sort_context_key: None,
+            sort_context_value: "",
+            first_page_fullplayer: false,
+            last_rid: Some(20),
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        assert_eq!(last["last_rid"], json!(20));
+        assert!(last.get("next_cb").is_none());
+    }
+
+    #[test]
+    fn reviews_v2_uses_next_cursor_only_when_anchor_ids_absent() {
+        let fields = reviews_v2_fields(ReviewsV2Request {
+            post_id: 123,
+            page: 1,
+            next_cb: Some("opaque"),
+            review_ids: &[],
+            sort_context_key: Some("verified_sort_key"),
+            sort_context_value: "hot",
+            first_page_fullplayer: false,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        assert_eq!(fields["next_cb"], json!("opaque"));
+        assert_eq!(fields["verified_sort_key"], json!("hot"));
+        assert!(fields.get("action").is_none());
+        assert!(fields.get("rids").is_none());
+    }
 
     #[test]
     fn flat_replies_first_page_omits_empty_cursor() {
