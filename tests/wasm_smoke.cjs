@@ -196,7 +196,7 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 7);
+  assert.equal(page.entries.length, 9);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
@@ -215,7 +215,19 @@ async function main() {
     ],
   );
   assert.equal(page.entries[5].kind, 'video');
-  assert.equal(page.entries[6].kind, 'photo');
+  assert.deepEqual(page.entries[5].actions, [
+    { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
+    { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+  ]);
+  assert.equal(page.entries[6].id, 'comments:123');
+  assert.equal(page.entries[7].kind, 'photo');
+  assert.equal(page.entries[8].id, 'comments:124');
+  assert.equal(page.entries[8].kind, 'folder');
+  assert.equal(page.filters.length, 1);
+  assert.equal(page.filters[0].id, 'pipi_tab');
+  assert.deepEqual(page.filters[0].options.map(option => option.label),
+    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单']);
+  assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.next_page, 'down:1');
 
   // The account action is a second button on the always-present refresh row.
@@ -346,25 +358,15 @@ async function main() {
   callEvent(windowEvent({
     event: 'source_browse', request_id: '111', source_id: 'recommend',
     folder_id: '__pipigx_my_favorites__', page: null, query: null, filters: {},
-  }), 'BrowseFavoriteFolders');
-  const favoriteFoldersStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/favor/list'),
-    'official favorite-folder list endpoint',
+  }), 'BrowseFavorites');
+  const favoritesStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/favorites/post/list'),
+    'current APK favorites post-list endpoint',
   );
-  assert.equal(favoriteFoldersStart.task.method, 'POST');
-  assert.ok(favoriteFoldersStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
+  assert.equal(favoritesStart.task.method, 'POST');
+  assert.ok(favoritesStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
-  callEvent(windowEvent({
-    event: 'source_browse', request_id: '112', source_id: 'recommend',
-    folder_id: '__pipigx_favorite_item__:27', page: null, query: null, filters: {},
-  }), 'BrowseFavoriteFolderPosts');
-  const favoritePostsStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/favor/posts'),
-    'official posts-in-favorite-folder endpoint',
-  );
-  assert.equal(favoritePostsStart.task.method, 'POST');
-
-  console.log('PASS: Wasm root reopen, refresh, liked posts, and two-stage favorites use their expected endpoints');
+  console.log('PASS: Wasm root reopen, refresh, liked posts, and current APK favorites use their expected endpoints');
 }
 
 main().catch(error => {
