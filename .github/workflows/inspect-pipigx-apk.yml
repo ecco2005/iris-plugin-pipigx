@@ -87,12 +87,14 @@ jobs:
             "$SRC/json/comment/CommentListJson.java:1:100" \
             "$SRC/json/comment/CommentChildData.java:1:100" \
             "$SRC/ui/postdetail/comment/CommentDetailModel.java:1:265" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:1:35" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:210:240" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:110:210" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:300:405" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:405:570" \
-            "$SRC/ui/postdetail/PostDetailViewModel.java:570:644" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:1:644" \
+            "$SRC/api/comment/CommentService.java:1:90" \
+            "$SRC/api/post/PostDetailService.java:1:90" \
+            "$SRC/data/CommentBean.java:1:440" \
+            "$SRC/data/post/ServerImageBean.java:1:130" \
+            "$SRC/data/post/ServerVideoBean.java:1:190" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1170:1285" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1570:1645" \
             "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1160:1260" \
             "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1450:1645" \
             "$SRC/data/CommentBean.java:45:420"; do
@@ -119,8 +121,11 @@ jobs:
             fi
           done
           echo '=== COMMENT SERVICE ADAPTERS / REPOSITORIES ==='
-          grep -RIlE 'postReviewList|flat_sub_reviews|sub_reviews_v3|CommentService|PostDetailService' "$SRC" \
-            | grep -v '/api/' | sed -n '1,100p' || true
+          grep -RIlE 'postReviewList|flat_sub_reviews|sub_reviews_v3|CommentService|PostDetailService|PostDetailViewModel' "$SRC" \
+            | grep -v '/api/' | sed -n '1,160p' || true
+          echo '=== FILES THAT INVOKE COMMENT SERVICE / REVIEW METHODS ==='
+          grep -RInE 'loadFlatSubReviews|loadCommentDetailV3|postReviewList|reviewsV2|f29516m' "$SRC" \
+            --include='*.java' | sed -n '1,320p' || true
           if [ -f /tmp/pipigx-src/sources/l7/a.java ]; then
             echo '=== l7.a COMMENT REPOSITORY METHODS ==='
             grep -nE 'PostReviewListJson|CommentDetailJson|postReview|review|comment|nextCB|JSONObject|new JSONObject' \
