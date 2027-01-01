@@ -163,5 +163,26 @@ jobs:
           find "$SRC" -type f \( -iname '*Api.java' -o -iname '*Service.java' \) -print0 \
             | xargs -0 grep -nEi '(@(GET|POST|PUT|HTTP)|review|comment|reply)' \
             | sed -n '1,240p' || true
+      - name: Print exact comments request JSON builders
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== REPOSITORY REQUEST BUILDER l7/a.java ==='
+          if [ -f /tmp/pipigx-src/sources/l7/a.java ]; then
+            nl -ba /tmp/pipigx-src/sources/l7/a.java | sed -n '1,230p'
+          else
+            echo 'l7/a.java not found; matching candidate source files:'
+            grep -RIlE 'Observable<PostReviewListJson>|loadFlatSubReviews|loadCommentDetailV3' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,80p'
+          fi
+          echo '=== COMMENT VIEWMODEL REQUEST METHODS ==='
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          VM="$SRC/ui/postdetail/PostDetailViewModel.java"
+          grep -nE 'f29515l|f29516m|public .* m0\(|public .* l0\(|public .* O\(|public .* c\(' "$VM" | sed -n '1,160p'
+          nl -ba "$VM" | sed -n '300,560p'
+          echo '=== COMMENT RESPONSE DTO FIELDS ==='
+          for file in "$SRC/json/post/PostReviewListJson.java" "$SRC/json/comment/CommentDetailJson.java" "$SRC/data/CommentBean.java"; do
+            echo "=== $file ==="
+            nl -ba "$file" | sed -n '1,470p' | grep -E '(^[[:space:]]*[0-9]+[[:space:]]+(public |@SerializedName|@Expose|private |protected )|commentId|postId|nextCB|commentList|reviewContent|serverImages|secondLevelCommentId|parentCommentId|replyReviews|childReviews|offset|remain|more)'
+          done
       - name: Complete focused source inspection
         run: echo "Focused APK inspection completed"
