@@ -2580,6 +2580,45 @@ mod tests {
     }
 
     #[test]
+    fn comments_page_preserves_opaque_pagination_and_reply_folder_identity() {
+        let comments = crate::parser::ParsedCommentPage {
+            comments: vec![crate::parser::ParsedComment {
+                id: "71020".to_owned(),
+                author: Some("楼主".to_owned()),
+                text: "带有楼中楼回复".to_owned(),
+                parent_id: Some("71000".to_owned()),
+                reply_count: 4,
+                media: Vec::new(),
+            }],
+            next_cursor: Some("opaque-next-cursor".to_owned()),
+            has_more: true,
+        };
+
+        let (page, cached) = super::build_comments_page("12345", 2, comments);
+        assert!(cached.is_empty());
+        assert_eq!(page.folder_id.as_deref(), Some("comments:12345"));
+        assert_eq!(page.next_page.as_deref(), Some(
+            r#"{"page":3,"next_cb":"opaque-next-cursor"}"#
+        ));
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].id, "comment:12345:71020");
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert!(page.entries[0].badge.as_deref().unwrap().contains("4 条回复"));
+    }
+
+    #[test]
+    fn comments_page_does_not_advertise_a_cursor_when_server_says_no_more() {
+        let comments = crate::parser::ParsedCommentPage {
+            comments: Vec::new(),
+            next_cursor: Some("stale-cursor".to_owned()),
+            has_more: false,
+        };
+
+        let (page, _) = super::build_comments_page("12345", 0, comments);
+        assert!(page.next_page.is_none());
+    }
+
+    #[test]
     fn first_playback_loads_existing_history_before_persisting_new_item() {
         use iris_plugin_sdk::{
             api::v2::task::{CredentialBucket, Task},
