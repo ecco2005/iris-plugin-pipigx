@@ -241,9 +241,8 @@ async function main() {
     ['点赞', '收藏', '浏览历史', '插眼', '登录 / 切换账号']);
   assert.equal(page.filters[1].selected, null);
   assert.equal(page.filters[1].required, true);
-  assert.deepEqual(page.filters[2].options.map(option => option.value),
-    ['manage_pipigx_account', 'refresh_recommendations']);
-  assert.equal(page.filters[2].required, true);
+  assert.equal(page.filters[0].options.at(-1).value, 'refresh_recommendations');
+  assert.equal(page.filters[1].options.at(-1).value, 'manage_pipigx_account');
   assert.equal(page.next_page, 'down:1');
 
   // Opening comments and returning to the root restores the exact feed snapshot.
