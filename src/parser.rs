@@ -843,7 +843,6 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
                     }
                 }
             }
-        }
 
         // Favorites may mix images with videos, or encode videos as a map
         // or array. Append every video not already represented by a placeholder.
