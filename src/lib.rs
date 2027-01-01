@@ -2597,9 +2597,9 @@ mod tests {
         let (page, cached) = super::build_comments_page("12345", 2, comments);
         assert!(cached.is_empty());
         assert_eq!(page.folder_id.as_deref(), Some("comments:12345"));
-        assert_eq!(page.next_page.as_deref(), Some(
-            r#"{"page":3,"next_cb":"opaque-next-cursor"}"#
-        ));
+        let cursor: Value = serde_json::from_str(page.next_page.as_deref().unwrap()).unwrap();
+        assert_eq!(cursor["page"], 3);
+        assert_eq!(cursor["next_cb"], "opaque-next-cursor");
         assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0].id, "comment:12345:71020");
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
