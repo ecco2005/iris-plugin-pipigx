@@ -1064,7 +1064,11 @@ mod tests {
         assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
         assert_eq!(page.entries[0].actions[2].label, "评论");
         assert_eq!(page.entries[0].actions[2].icon.as_deref(), Some("message-circle"));
-        assert!(page.entries[1].actions.is_empty());
+        assert_eq!(page.entries[1].actions.len(), 3);
+        assert_eq!(page.entries[1].actions[0].id, super::COPY_IMAGE_ACTION_ID);
+        assert_eq!(page.entries[1].actions[0].label, "复制图片");
+        assert_eq!(page.entries[1].actions[1].id, super::SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[1].actions[2].id, super::COMMENTS_ACTION_ID);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
