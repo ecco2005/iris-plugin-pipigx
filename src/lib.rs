@@ -2065,6 +2065,7 @@ impl Plugin {
                 | PendingKind::PersonalList { .. }
                 | PendingKind::Comments { .. }
                 | PendingKind::CommentReplies { .. }
+                | PendingKind::CommentPreview { .. }
         );
         let response_bytes = if encrypted {
             let content_type =
@@ -2182,6 +2183,13 @@ impl Plugin {
                         )]);
                     }
                 };
+                let preview_posts = posts
+                    .iter()
+                    .filter(|post| post.media.iter().any(|media| media.kind == parser::MediaKind::Video))
+                    .map(|post| post.id.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>();
                 // Persist the cursor we just received so a fresh root browse continues
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
@@ -2221,10 +2229,17 @@ impl Plugin {
                     };
                     state.feed_media.remove(&oldest);
                 }
-                Ok(vec![HostCommand::ProvideSourcePage {
-                    request_id: pending.request_id,
-                    page: Box::new(page),
-                }])
+                Self::start_comment_preview_batch(
+                    host,
+                    state,
+                    pending.request_id,
+                    page,
+                    preview_posts,
+                )
+            }
+            PendingKind::CommentPreview { batch_id, post_id } => {
+                let preview = first_comment_preview(&value);
+                Self::finish_comment_preview(host, state, batch_id, post_id, preview)
             }
             PendingKind::Comments { post_id, page_index } => {
                 let comments = match parser::parse_review_response(&value) {
