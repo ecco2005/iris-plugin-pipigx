@@ -23,7 +23,7 @@ The first-level/flat response DTO exposes `list`, `more`, `next_cb`, and `pre_ri
 
 Verified positional meanings: post ID; page index; current `next_cb`; an optional list of review IDs; current sort value; first-page/reload boolean; and two trailing long values (zero on the initial call, the final anchor value supplied on the later call).
 
-**Still unverified:** the exact JSON property names written by `z7.c.h`. The APK inspection workflow that prints `z7/c.java` has not yet passed its APK-download step. Keep this as a blocked mapping item rather than inventing field names.
+**Still unverified:** the exact JSON property names written by `z7.c.h`. APK analysis run #19 is tasked with printing `z7/c.java`; it remains blocked at the APK download step. Keep this as a blocked mapping item rather than inventing field names.
 
 ## Flat reply call chain
 
@@ -31,15 +31,40 @@ Verified positional meanings: post ID; page index; current `next_cb`; an optiona
 
 Verified positional arguments: post ID, parent comment ID, current `next_cb` cursor.
 
-**Still unverified:** exact JSON property names emitted by `l7.a.c`.
+The APK's concrete builder writes these request fields:
+
+```json
+{
+  "pid": 123456,
+  "prid": 987654,
+  "next_cb": "opaque-cursor"
+}
+```
+
+`pid` is the post ID, `prid` is the parent comment ID, and `next_cb` is omitted on the first page (the Java builder only adds it when non-empty). The plugin now has a tested endpoint-field builder for this exact mapping.
 
 ## Nested/detail reply call chain
 
-`PostDetailViewModel.a0(...)` and `CommentDetailModel` call `l7.a.b(context, commentId, postId, optionalCommentIds, status, mode, offset, source, extra, anchorId, depth)`, which produces the `CommentDetailJson` response used by the app's comment-detail UI.
+`PostDetailViewModel.a0(...)` and `CommentDetailModel` call `l7.a.b(context, commentId, postId, optionalCommentIds, status, mode, offset, source, extra, anchorId, depth)`. The builder calls `CommentService.loadCommentDetailV3`, so this path uses `/review/sub_reviews_v3` and returns `CommentDetailJson`.
 
-The inspected call sites confirm the order of arguments and show the literal source value `"ct"` in one reply expansion path. The detail response advances with `offset`, and child-reply loading also stores an offset per parent comment.
+The exact confirmed request-body mapping from `l7.a.b` is:
 
-**Still unverified:** exact JSON property names and the conditions selecting `sub_reviews` versus `sub_reviews_v3`; the request builder `l7.a.b` must be printed before implementing this body.
+| JSON key | Java argument/value |
+|---|---|
+| `pid` | post ID (`j12`) |
+| `prid` | parent/root comment ID (`j11`) |
+| `status` | `j13` |
+| `getpost` | `i11` |
+| `offset` | `j14` |
+| `from` | `str2` |
+| `rids` | `list`, only when non-empty |
+| `audio` | constant `1` |
+| `psid` | `j15`, only when positive |
+| `page` | `i12`, only when `j15` is positive |
+| `scenes_type` | constant `3` |
+| unresolved SDK constant | `str`; one call site supplies `"ct"` |
+
+The remaining unresolved item in this builder is the literal JSON key behind `com.hihonor.adsdk.adsconversiontools.report.c.a.E1`. It is not safe to guess this key. The call sites also show that the normal thread/detail response advances with `offset`, and child-reply loading stores an offset per parent comment.
 
 ## Comment model fields already used by the parser
 
