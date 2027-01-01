@@ -2271,11 +2271,11 @@ fn build_comments_page(
             variants: Vec::new(),
             thumbnail: None,
             badge: Some(if comment.reply_count > 0 {
-                format!("评论 · {} 条回复", comment.reply_count)
+                format!("评论 · {} 条回复", comment.reply_count.min(999_999))
             } else {
                 "评论".to_owned()
             }),
-            description: (!text.is_empty()).then_some(text.clone()),
+            description: (!text.is_empty()).then(|| parser::sanitize_source_text(&text, 500, false)),
             watched_ratio: None,
             actions: Vec::new(),
             playable_folder: false,
@@ -2312,7 +2312,7 @@ fn build_comments_page(
                     origin_grant: None,
                 }),
                 badge: Some(if media.kind == parser::MediaKind::Video { "评论视频" } else { "评论图片" }.to_owned()),
-                description: (!text.is_empty()).then_some(text.clone()),
+                description: (!text.is_empty()).then(|| parser::sanitize_source_text(&text, 500, false)),
                 watched_ratio: None,
                 actions: if media.kind == parser::MediaKind::Video {
                     vec![
@@ -3509,4 +3509,31 @@ mod tests {
         }
         assert!(host.tasks.is_empty());
     }
+    #[test]
+    fn long_comment_descriptions_stay_within_host_validation_limit() {
+        let comments = parser::ParsedCommentPage {
+            comments: vec![parser::ParsedComment {
+                id: "71099".to_owned(),
+                author: Some("长评论作者".to_owned()),
+                text: "评论内容".repeat(180),
+                parent_id: None,
+                reply_count: 1,
+                media: vec![parser::MediaItem {
+                    kind: parser::MediaKind::Video,
+                    id: "81099".to_owned(),
+                    url: "https://video03.szsttkj.com/comment/81099.mp4".to_owned(),
+                    cover: None,
+                }],
+            }],
+            next_cursor: None,
+            has_more: false,
+        };
+        let (page, _) = super::build_comments_page("123456", 0, comments);
+        for entry in &page.entries {
+            if let Some(description) = entry.description.as_ref() {
+                assert!(description.len() <= 512, "{}: {} bytes", entry.id, description.len());
+            }
+        }
+    }
+
 }
