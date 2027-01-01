@@ -17,6 +17,7 @@ use crate::parser::{MediaKind, ParsedPost};
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
+pub const PERSONAL_FILTER_ID: &str = "pipi_personal";
 pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
 
 pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
