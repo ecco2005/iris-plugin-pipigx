@@ -1005,7 +1005,9 @@ impl Plugin {
             sort: "hot",
             page_source: None,
             // ActivityPostComment calls m0(..., true) on the initial request;
-            // subsequent O(...) pagination calls pass false.
+            // subsequent O(...) pagination calls pass false. Its normal scroll
+            // path calls O(activity, post_id, 0L), so no anchor IDs are sent.
+            // Later pages advance with the saved page index and next_cb.
             first_page_fullplayer: page_index == 0,
             last_rid: None,
             jump_to_rid: None,
