@@ -3345,15 +3345,34 @@ mod tests {
             Id(602),
             feed_json,
         );
+        assert!(commands.is_empty());
+        let (preview_op, preview_task) = host.pop();
+        assert!(matches!(preview_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2")));
+        let first_comment_json = r#"{"ret":1,"data":{"list":[
+            {"id":555,"review":"这条评论值得一看","mname":"评论皮友","subreviewcnt":0,"imgs":[]}
+        ],"more":0,"next_cb":""}}"#.as_bytes();
+        let commands = complete_response(
+            &mut plugin,
+            &mut host,
+            window,
+            generation,
+            preview_op,
+            Id(503),
+            Id(603),
+            first_comment_json,
+        );
         assert_eq!(commands.len(), 1);
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 4
+                if page.entries.len() == 3
                     && page.entries[0].kind == SourceEntryKind::Video
-                    && page.entries[1].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.entries[2].kind == SourceEntryKind::Photo
-                    && page.entries[3].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.entries[0].actions.iter().any(|action|
+                        action.id == feed::COMMENTS_ACTION_ID
+                            && action.label == "评论：这条评论值得一看"
+                            && action.icon.as_deref() == Some("message-circle"))
+                    && page.entries[1].kind == SourceEntryKind::Photo
+                    && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
                     && page.filters.len() == 3
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
                     && page.filters[1].label == "我的"
@@ -3368,11 +3387,12 @@ mod tests {
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
-                if page.entries.len() == 4
-                    && page.entries[0].kind == SourceEntryKind::Video
-                    && page.entries[1].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.entries[2].kind == SourceEntryKind::Photo
-                    && page.entries[3].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                if page.entries.len() == 3
+                    && page.entries[0].actions.iter().any(|action|
+                        action.id == feed::COMMENTS_ACTION_ID
+                            && action.label == "评论：这条评论值得一看")
+                    && page.entries[1].kind == SourceEntryKind::Photo
+                    && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
                     && page.filters.len() == 3
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
                     && page.filters[1].label == "我的"
@@ -3416,7 +3436,7 @@ mod tests {
             restored.as_slice(),
             [HostCommand::ProvideSourcePage { page, .. }]
                 if page.entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["feed:123:9001:0", "comments:123", "feed:124:9002:0", "comments:124"]
+                    == ["feed:123:9001:0", "feed:124:9002:0", "comments:124"]
         ));
 
         let share_video = HostEvent::SourceEntryAction {
@@ -3431,6 +3451,23 @@ mod tests {
             share_commands.first(),
             Some(HostCommand::CopyToClipboard { text })
                 if text == "https://video03.szsttkj.com/video/test.mp4"
+        ));
+
+        let open_comments = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:123:9001:0".to_owned(),
+            action_id: feed::COMMENTS_ACTION_ID.to_owned(),
+        };
+        let open_comments_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, open_comments),
+        );
+        assert!(matches!(
+            open_comments_commands.as_slice(),
+            [HostCommand::OpenSourceFolder { source_id, folder_id: Some(folder) }]
+                if source_id == feed::SOURCE_ID && folder == "comments:123"
         ));
 
         let window_id = Id(window);
