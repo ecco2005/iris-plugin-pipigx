@@ -451,6 +451,23 @@ pub fn password_login_request_body(
     .to_string()
 }
 
+/// Map the user-visible filter labels to the exact FeedTypeConstants values
+/// used by the Android home feed. The second tuple item is the request "tab"
+/// (mEname); the first is the request "filter" (mType).
+fn native_feed_type(tab: &str) -> (&'static str, &str) {
+    match tab {
+        "关注" => ("attention", "follow"),
+        "推荐" => ("recommend", "all"),
+        "图文" => ("recommend", "imgtxt"),
+        "视频" => ("recommend", "video"),
+        "直播" => ("living", "live"),
+        "播单" => ("bodan", "bodan"),
+        // "皮友拍" is a newer/custom tab not present in the APK's FeedTypeConstants enum.
+        // Keep its supplied identifier for now, but do not send a Chinese UI label.
+        _ => ("recommend", "piyoupai"),
+    }
+}
+
 pub fn recommend_request_body(
     guest: &GuestIdentity,
     session_id: &str,
@@ -458,10 +475,11 @@ pub fn recommend_request_body(
     tab: &str,
     timestamp: u64,
 ) -> String {
+    let (filter, native_tab) = native_feed_type(tab);
     json!({
-        "filter": "all",
+        "filter": filter,
         "auto": 0,
-        "tab": tab,
+        "tab": native_tab,
         "direction": direction,
         "c_types": [1, 103, 104, 105, 215, 401, 501, 109, 111],
         "audio": 1,
@@ -839,15 +857,41 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(feed_body["direction"], "up");
+        assert_eq!(feed_body["filter"], "recommend");
         assert_eq!(
             feed_body["c_types"],
             json!([1, 103, 104, 105, 215, 401, 501, 109, 111])
         );
-        assert_eq!(feed_body["tab"], "推荐");
+        assert_eq!(feed_body["tab"], "all");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
         assert_eq!(feed_body["h_did"], guest.did);
+    }
+
+    #[test]
+    fn visible_feed_categories_map_to_native_feed_type_constants() {
+        let guest = super::GuestIdentity {
+            uuid: "u".into(),
+            did: "d".into(),
+            mid: 1,
+            token: "t".into(),
+            pw: String::new(),
+        };
+        for (label, expected_filter, expected_tab) in [
+            ("关注", "attention", "follow"),
+            ("推荐", "recommend", "all"),
+            ("图文", "recommend", "imgtxt"),
+            ("视频", "recommend", "video"),
+            ("直播", "living", "live"),
+            ("播单", "bodan", "bodan"),
+        ] {
+            let body: serde_json::Value = serde_json::from_str(
+                &super::recommend_request_body(&guest, "s", "up", label, 1),
+            ).unwrap();
+            assert_eq!(body["filter"], expected_filter, "{label}");
+            assert_eq!(body["tab"], expected_tab, "{label}");
+        }
     }
 
     #[test]
