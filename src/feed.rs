@@ -18,6 +18,7 @@ pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
 pub const PERSONAL_FILTER_ID: &str = "pipi_personal";
+pub const ACTIONS_FILTER_ID: &str = "pipi_actions";
 pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
 
 pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
@@ -506,58 +507,12 @@ pub fn build_feed_page(
     posts: Vec<ParsedPost>,
     next_cursor: String,
     folder_id: Option<String>,
-    account_logged_in: bool,
+    _account_logged_in: bool,
     tab: &str,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
-    // Keep account management beside refresh on the first row. Iris renders
-    // SourceEntry actions as row-level hover buttons; a separate synthetic folder
-    // is easy to miss among the feed entries on compact sidebars.
-    let mut entries = vec![SourceEntry {
-        playback_id: None,
-        details: None,
-        id: REFRESH_FOLDER_ID.to_owned(),
-        name: if folder_id.is_some() {
-            "↻ 再刷新推荐".to_owned()
-        } else {
-            "↻ 刷新推荐".to_owned()
-        },
-        kind: SourceEntryKind::Folder,
-        size: None,
-        modified_secs: None,
-        duration: None,
-        subtitle: Some(if account_logged_in {
-            "点击刷新个性化推荐；悬停本行可切换或退出账号".to_owned()
-        } else {
-            "点击刷新推荐；悬停本行可登录皮皮账号获取个性化推荐".to_owned()
-        }),
-        variants: Vec::new(),
-        thumbnail: None,
-        badge: Some(
-            if account_logged_in {
-                "已登录"
-            } else {
-                "刷新"
-            }
-            .to_owned(),
-        ),
-        description: Some(
-            "悬停本行，右侧第一个按钮刷新推荐，第二个按钮打开皮皮账号登录/切换窗口。".to_owned(),
-        ),
-        watched_ratio: None,
-        actions: vec![
-            EntryActionSpec {
-                id: REFRESH_ACTION_ID.to_owned(),
-                label: "刷新推荐".to_owned(),
-                icon: Some("refresh".to_owned()),
-            },
-            EntryActionSpec {
-                id: ACCOUNT_ACTION_ID.to_owned(),
-                label: "登录 / 切换皮皮账号".to_owned(),
-                icon: Some("info".to_owned()),
-            },
-        ],
-        playable_folder: false,
-    }];
+    // Refresh and account controls live in the top filter bar, not as a row in
+    // the recommendation list.
+    let mut entries = Vec::new();
     let mut cached = Vec::new();
     let mut seen_entry_ids = BTreeSet::new();
 
@@ -712,15 +667,25 @@ pub fn build_feed_page(
                 },
                 SourceFilter {
                     id: PERSONAL_FILTER_ID.to_owned(),
-                    label: "个人".to_owned(),
+                    label: "我的".to_owned(),
                     options: vec![
-                        SelectOption { value: "likes".to_owned(), label: "我的点赞".to_owned() },
-                        SelectOption { value: "favorites".to_owned(), label: "我的收藏".to_owned() },
+                        SelectOption { value: "likes".to_owned(), label: "点赞".to_owned() },
+                        SelectOption { value: "favorites".to_owned(), label: "收藏".to_owned() },
                         SelectOption { value: "history".to_owned(), label: "浏览历史".to_owned() },
                         SelectOption { value: "mark_eye".to_owned(), label: "插眼".to_owned() },
                     ],
                     selected: None,
-                    required: false,
+                    required: true,
+                },
+                SourceFilter {
+                    id: ACTIONS_FILTER_ID.to_owned(),
+                    label: "操作".to_owned(),
+                    options: vec![
+                        SelectOption { value: ACCOUNT_ACTION_ID.to_owned(), label: "登录 / 切换账号".to_owned() },
+                        SelectOption { value: REFRESH_ACTION_ID.to_owned(), label: "刷新推荐".to_owned() },
+                    ],
+                    selected: None,
+                    required: true,
                 },
             ]
         } else {
@@ -768,7 +733,7 @@ pub fn build_liked_categories_page() -> SourcePage {
         source_id: SOURCE_ID.to_owned(),
         folder_id: Some(LIKED_FOLDER_ID.to_owned()),
         parent_id: None,
-        title: "我的点赞".to_owned(),
+        title: "点赞".to_owned(),
         entries: vec![
             personal_folder_entry(
                 LIKED_POSTS_FOLDER_ID,
