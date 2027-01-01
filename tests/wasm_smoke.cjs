@@ -215,7 +215,7 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 3);
+  assert.equal(page.entries.length, 2);
   assert.equal(page.entries[0].kind, 'video');
   assert.deepEqual(page.entries[0].actions, [
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
@@ -223,23 +223,24 @@ async function main() {
     { id: 'open_post_comments', label: '评论：这条评论值得一看', icon: 'message-circle' },
   ]);
   assert.equal(page.entries[1].kind, 'photo');
-  assert.equal(page.entries[2].id, 'comments:124');
-  assert.equal(page.entries[2].kind, 'folder');
-  assert.equal(page.filters.length, 3);
+  assert.deepEqual(page.entries[1].actions, [
+    { id: 'copy_image_url', label: '复制图片', icon: 'image' },
+    { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+    { id: 'open_post_comments', label: '评论', icon: 'message-circle' },
+  ]);
+  assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
-    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单']);
+    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
   assert.equal(page.filters[1].label, '我的');
   assert.deepEqual(page.filters[1].options.map(option => option.value),
-    ['likes', 'favorites', 'history', 'mark_eye']);
+    ['likes', 'favorites', 'history', 'mark_eye', 'manage_pipigx_account']);
   assert.deepEqual(page.filters[1].options.map(option => option.label),
-    ['点赞', '收藏', '浏览历史', '插眼']);
+    ['点赞', '收藏', '浏览历史', '插眼', '登录 / 切换账号']);
   assert.equal(page.filters[1].selected, null);
   assert.equal(page.filters[1].required, true);
-  assert.equal(page.filters[2].id, 'pipi_actions');
-  assert.equal(page.filters[2].label, '操作');
   assert.deepEqual(page.filters[2].options.map(option => option.value),
     ['manage_pipigx_account', 'refresh_recommendations']);
   assert.equal(page.filters[2].required, true);
