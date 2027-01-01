@@ -43,7 +43,9 @@ The APK inspection now resolves both previously unknown pieces:
 - `com.hihonor.adsdk.adsconversiontools.report.c.a.E1` is the literal JSON key `sort` (the Honor SDK source declares `E1 = "sort"`).
 - `d1.a.i(json, obj)` resolves a `PageSourceBean` and conditionally adds `from_page` = bean.from and `cur_page` = bean.page. It adds `root_page: "fullplayer"` when page is `fullplayer` or `fullplayerdetail`, or when page is `reviewdetail` opened from either full-player page. If `getIsBodan() == 1`, it also sets `from: "playlist"`.
 
-The Rust helper emits the verified `sort` key and can merge page-source fields only when the caller supplies verified context. The plugin now connects each post's `comments:<post_id>` folder to the encrypted `/review/reviewsV2` request, parses the first-level list, and exposes comment image/video assets as separate Iris entries. It carries the returned `next_cb` into the next request. The request currently sends an empty `sort` value because the APK's `ActivityPostComment.d2()` selected value has not yet been recovered; the key is confirmed, but the value is intentionally not guessed.
+The Rust helper emits the verified `sort` key and can merge page-source fields only when the caller supplies verified context. The plugin now connects each post's `comments:<post_id>` folder to the encrypted `/review/reviewsV2` request, parses the first-level list, and exposes comment image/video assets as separate Iris entries. It carries the returned `next_cb` into the next request.
+
+The latest APK trace confirms the normal comment request's sort-selection logic in `PostDetailViewModel`: it passes `sortInfo.sort` when a `ReviewsSortConfig.SortInfo` is selected, otherwise it falls back to the model field `f29519p`. `ActivityPostComment` extends `PostCommentParentActivity` and owns the sort-info list/filter UI. The key and selection path are now confirmed; the concrete default value stored in `f29519p` and its initialization path still need to be resolved from the parent/config code. Until then, the plugin intentionally does not guess a sort value.
 
 ## Flat reply call chain
 
@@ -99,7 +101,7 @@ The APK's `CommentBean` serialization includes:
 
 The parser now consumes both media buckets independently. It joins image-side video markers to the corresponding bucket's video map, then also retains standalone video-map entries that have no image placeholder. Media IDs are de-duplicated across both buckets so the same asset is not shown twice. When a reply count is absent, the parser can derive it from either `subreview` or `reply_reviews`.
 
-The plugin parser already has separate response parsers for first-level comments, detail replies, and flat replies. Implemented in the current PR: encrypted request continuations exist for first-level comments and flat replies; comment and reply media are cached independently from the post's own media rows. Remaining validation is to confirm the server's actual response shape, media resolution, cursor progression, and nested-reply behavior in Iris on a real device. The `sort` field's runtime value for the normal comments screen also remains to be recovered.
+The plugin parser already has separate response parsers for first-level comments, detail replies, and flat replies. Implemented in the current PR: encrypted request continuations exist for first-level comments and flat replies; comment and reply media are cached independently from the post's own media rows. Remaining validation is to confirm the server's actual response shape, media resolution, cursor progression, and nested-reply behavior in Iris on a real device. The normal comments-screen sort dispatch is known (`sortInfo.sort` or model fallback `f29519p`); the fallback's concrete value and initialization are still being traced.
 
 ## Implementation guardrail
 
