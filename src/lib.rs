@@ -1000,9 +1000,13 @@ impl Plugin {
             page: page_index as i32,
             next_cb,
             review_ids: &[],
-            sort: "",
+            // The APK's PostDetailViewModel defaults to "hot" unless a
+            // ReviewsSortConfig.SortInfo overrides it.
+            sort: "hot",
             page_source: None,
-            first_page_fullplayer: false,
+            // ActivityPostComment calls m0(..., true) on the initial request;
+            // subsequent O(...) pagination calls pass false.
+            first_page_fullplayer: page_index == 0,
             last_rid: None,
             jump_to_rid: None,
             pre_rid: None,
