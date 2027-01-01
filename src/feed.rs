@@ -1032,10 +1032,9 @@ mod tests {
         let (page, media) =
             build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 3);
+        assert_eq!(page.entries.len(), 2);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
-        assert_eq!(page.entries[2].kind, SourceEntryKind::Folder);
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
         assert_eq!(page.filters.len(), 3);
         assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
@@ -1069,16 +1068,37 @@ mod tests {
         );
         assert_eq!(page.filters[2].options[1].label, "刷新列表");
         assert!(page.filters[2].required);
-        assert_eq!(page.entries[0].actions.len(), 2);
+        assert_eq!(page.entries[0].actions.len(), 3);
         assert_eq!(page.entries[0].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "复制视频直链");
         assert_eq!(page.entries[0].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[0].actions[1].label, "复制原帖链接");
+        assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
+        assert_eq!(page.entries[0].actions[2].label, "评论");
+        assert_eq!(page.entries[0].actions[2].icon.as_deref(), Some("message-circle"));
         assert!(page.entries[1].actions.is_empty());
-        assert_eq!(page.entries[2].id, "comments:123");
-        assert_eq!(page.entries[2].name, "💬 查看评论 · 123");
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
+    }
+
+    #[test]
+    fn image_only_posts_keep_the_comment_folder_fallback() {
+        let post = ParsedPost {
+            id: "456".to_owned(),
+            title: "图集帖子".to_owned(),
+            author: Some("皮友".to_owned()),
+            text: "只有图片".to_owned(),
+            media: vec![MediaItem {
+                kind: MediaKind::Image,
+                id: "9002".to_owned(),
+                url: "https://file.ippzone.com/img/view/id/9002".to_owned(),
+                cover: None,
+            }],
+        };
+        let (page, _) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[1].id, "comments:456");
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Folder);
     }
 
     #[test]
