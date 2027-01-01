@@ -215,6 +215,27 @@ impl Plugin {
                         action_id,
                         entry_id,
                         ..
+                    } if source_id == feed::SOURCE_ID
+                        && action_id == feed::COMMENTS_ACTION_ID =>
+                    {
+                        if let Some(media) = state.feed_media.get(&entry_id) {
+                            Ok(vec![HostCommand::OpenSourceFolder {
+                                source_id: feed::SOURCE_ID.to_owned(),
+                                folder_id: Some(format!(
+                                    "{}{}",
+                                    feed::COMMENTS_FOLDER_PREFIX,
+                                    media.post_id
+                                )),
+                            }])
+                        } else {
+                            Ok(vec![ui::toast("评论入口已失效，请刷新列表后重试")])
+                        }
+                    }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        entry_id,
+                        ..
                     } if (source_id == feed::SOURCE_ID || source_id == SOURCE_ID)
                         && (action_id == feed::SHARE_VIDEO_ACTION_ID
                             || action_id == feed::SHARE_POST_ACTION_ID) =>
