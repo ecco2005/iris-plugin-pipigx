@@ -663,7 +663,7 @@ pub fn build_feed_page(
                         })
                         .collect(),
                     selected: Some(tab.to_owned()),
-                    required: true,
+                    required: false,
                 },
                 SourceFilter {
                     id: PERSONAL_FILTER_ID.to_owned(),
