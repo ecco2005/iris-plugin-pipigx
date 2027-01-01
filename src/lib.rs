@@ -3047,20 +3047,17 @@ mod tests {
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 5
-                    && page.entries[0].kind == SourceEntryKind::Folder
-                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
-                    && page.entries[0].actions.iter().any(|action|
-                        action.id == feed::REFRESH_ACTION_ID
-                            && action.icon.as_deref() == Some("refresh"))
-                    && page.entries[0].actions.iter().any(|action|
-                        action.id == feed::ACCOUNT_ACTION_ID)
-                    && page.filters.len() == 2
+                if page.entries.len() == 4
+                    && page.entries[0].kind == SourceEntryKind::Video
+                    && page.entries[1].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.entries[2].kind == SourceEntryKind::Photo
+                    && page.entries[3].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.filters.len() == 3
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
-                    && page.entries[1].kind == SourceEntryKind::Video
-                    && page.entries[2].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.entries[3].kind == SourceEntryKind::Photo
-                    && page.entries[4].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.filters[1].label == "我的"
+                    && page.filters[1].required
+                    && page.filters[2].id == feed::ACTIONS_FILTER_ID
+                    && page.filters[2].required
         ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
@@ -3069,20 +3066,17 @@ mod tests {
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
-                if page.entries.len() == 5
-                    && page.entries[0].kind == SourceEntryKind::Folder
-                    && page.entries[0].id == feed::REFRESH_FOLDER_ID
-                    && page.entries[0].actions.iter().any(|action|
-                        action.id == feed::REFRESH_ACTION_ID
-                            && action.icon.as_deref() == Some("refresh"))
-                    && page.entries[0].actions.iter().any(|action|
-                        action.id == feed::ACCOUNT_ACTION_ID)
-                    && page.filters.len() == 2
+                if page.entries.len() == 4
+                    && page.entries[0].kind == SourceEntryKind::Video
+                    && page.entries[1].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.entries[2].kind == SourceEntryKind::Photo
+                    && page.entries[3].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.filters.len() == 3
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
-                    && page.entries[1].kind == SourceEntryKind::Video
-                    && page.entries[2].id == format!("{}123", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.entries[3].kind == SourceEntryKind::Photo
-                    && page.entries[4].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX))));
+                    && page.filters[1].label == "我的"
+                    && page.filters[1].required
+                    && page.filters[2].id == feed::ACTIONS_FILTER_ID
+                    && page.filters[2].required)));
 
         let share_video = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
