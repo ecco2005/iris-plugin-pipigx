@@ -196,45 +196,69 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 5);
-  assert.equal(page.entries[0].kind, 'folder');
-  assert.equal(page.entries[0].id, '__refresh_recommendations__');
-  assert.match(page.entries[0].name, /刷新推荐/);
+  assert.equal(page.entries.length, 4);
+  assert.equal(page.entries[0].kind, 'video');
   assert.deepEqual(page.entries[0].actions, [
-    { id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh' },
-    { id: 'manage_pipigx_account', label: '登录 / 切换皮皮账号', icon: 'info' },
-  ]);
-  assert.match(page.entries[0].subtitle, /悬停本行可登录皮皮账号/);
-  assert.equal(page.entries[1].kind, 'video');
-  assert.deepEqual(page.entries[1].actions, [
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
   ]);
-  assert.equal(page.entries[2].id, 'comments:123');
-  assert.equal(page.entries[3].kind, 'photo');
-  assert.equal(page.entries[4].id, 'comments:124');
-  assert.equal(page.entries[4].kind, 'folder');
-  assert.equal(page.filters.length, 2);
+  assert.equal(page.entries[1].id, 'comments:123');
+  assert.equal(page.entries[2].kind, 'photo');
+  assert.equal(page.entries[3].id, 'comments:124');
+  assert.equal(page.entries[3].kind, 'folder');
+  assert.equal(page.filters.length, 3);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
     ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
+  assert.equal(page.filters[1].label, '我的');
   assert.deepEqual(page.filters[1].options.map(option => option.value),
     ['likes', 'favorites', 'history', 'mark_eye']);
   assert.deepEqual(page.filters[1].options.map(option => option.label),
-    ['我的点赞', '我的收藏', '浏览历史', '插眼']);
+    ['点赞', '收藏', '浏览历史', '插眼']);
   assert.equal(page.filters[1].selected, null);
+  assert.equal(page.filters[1].required, true);
+  assert.equal(page.filters[2].id, 'pipi_actions');
+  assert.equal(page.filters[2].label, '操作');
+  assert.deepEqual(page.filters[2].options.map(option => option.value),
+    ['manage_pipigx_account', 'refresh_recommendations']);
+  assert.equal(page.filters[2].required, true);
   assert.equal(page.next_page, 'down:1');
 
-  // The account action is a second button on the always-present refresh row.
+  // Opening comments and returning to the root restores the exact feed snapshot.
+  const feedRequestCountBeforeComments = submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length;
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '120', source_id: 'recommend',
+    folder_id: 'comments:123', page: null, query: null, filters: {},
+  }), 'OpenCommentsFromFeed');
+  latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/review/reviewsV2'),
+    'comment request from feed item',
+  );
+  const restoredRoot = callEvent(windowEvent({
+    event: 'source_browse', request_id: '121', source_id: 'recommend',
+    folder_id: null, page: null, query: null, filters: {},
+  }), 'RestoreFeedAfterComments');
+  assert.equal(restoredRoot.length, 1);
+  assert.equal(restoredRoot[0].command, 'provide_source_page');
+  assert.deepEqual(restoredRoot[0].page.entries.map(entry => entry.id), page.entries.map(entry => entry.id));
+  assert.equal(submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length, feedRequestCountBeforeComments, 'returning from comments must not fetch recommendations again');
+
+  // Login opens from the top 操作 filter; the current page remains intact.
   const accountOpen = callEvent(windowEvent({
-    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
-    entry_id: '__refresh_recommendations__', action_id: 'manage_pipigx_account',
+    event: 'source_browse', request_id: '122', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_actions: 'manage_pipigx_account' },
   }), 'OpenPipiAccountModal');
-  assert.equal(accountOpen.length, 1);
-  assert.equal(accountOpen[0].command, 'open_modal');
-  const accountWidgets = accountOpen[0].modal.widgets;
+  const accountModal = accountOpen.find(command => command.command === 'open_modal');
+  assert.ok(accountModal, 'account modal is opened from the top menu');
+  assert.ok(accountOpen.some(command => command.command === 'provide_source_page'));
+  const accountWidgets = accountModal.modal.widgets;
   const phoneWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'phone');
   const passwordWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'password');
   assert.ok(phoneWidget, 'phone input is present');
@@ -302,43 +326,33 @@ async function main() {
   );
   assert.ok(personalFeedStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
-  // Reopening the recommendation root must automatically create another
-  // recommendation request without requiring the visible refresh action.
-  const reopenCommands = callEvent(windowEvent({
-    event: 'source_browse', request_id: '101', source_id: 'recommend',
-    folder_id: null, page: null, query: null, filters: {},
-  }), 'ReopenRecommendationBrowse');
-  assert.equal(reopenCommands.length, 0);
-  const reopenedFeedStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
-    'fresh recommendation HttpStart after reopening the root',
-  );
-  assert.notEqual(reopenedFeedStart.id, feedStart.id);
-
-  // Hiding and reopening Iris' Browse sidebar must refresh the currently active Pipi source.
+  // Reopening the Browse sidebar alone must not trigger a recommendation refresh.
   callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
     active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
     sidebar_open: false, sidebar_mode: 'browse' }, 'BrowseSidebarClosed');
   const sidebarReopen = callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
     active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
     sidebar_open: true, sidebar_mode: 'browse' }, 'BrowseSidebarReopened');
-  assert.deepEqual(sidebarReopen, [{ command: 'refresh_source', source_id: 'recommend' }]);
+  assert.deepEqual(sidebarReopen, []);
 
+  // Refresh is an explicit choice in the top 操作 filter.
+  const feedRequestsBeforeRefresh = submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length;
   const refreshCommands = callEvent(windowEvent({
-    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
-    entry_id: '__refresh_recommendations__', action_id: 'refresh_recommendations',
-  }), 'RefreshButtonClick');
-  assert.deepEqual(refreshCommands, [{ command: 'refresh_source', source_id: 'recommend' }]);
-
-  const nextBrowse = callEvent(windowEvent({
-    event: 'source_browse', request_id: '102', source_id: 'recommend',
-    folder_id: null, page: null, query: null, filters: {},
-  }), 'FreshRecommendationBrowse');
-  assert.equal(nextBrowse.length, 0);
+    event: 'source_browse', request_id: '123', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_actions: 'refresh_recommendations' },
+  }), 'RefreshFromTopMenu');
+  assert.equal(refreshCommands.length, 0);
   latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
-    'fresh recommendation session HttpStart after refresh',
+    'new recommendation request after explicit top-menu refresh',
   );
+  assert.equal(submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length, feedRequestsBeforeRefresh + 1);
+
 
   // Personal folders must route to the matching official Android endpoints.
   callEvent(windowEvent({
