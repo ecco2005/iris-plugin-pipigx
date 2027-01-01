@@ -93,8 +93,11 @@ The APK's `CommentBean` serialization includes:
 - `mid` and `mname` for author identity/name;
 - `review` for comment text;
 - `prid` and `psid` for parent/second-level comment relationships;
-- `imgs` and `svideos` for comment media;
-- reply collections such as `reply_reviews` / `subreview`.
+- `imgs` paired with the `videos` map for media attached to the comment itself;
+- `simgs` paired with the separate `svideos` map for source/quoted-comment media;
+- `subreviewcnt`, `subreview`, and `reply_reviews` for reply-count / reply-list information.
+
+The parser now consumes both media buckets independently. It joins image-side video markers to the corresponding bucket's video map, then also retains standalone video-map entries that have no image placeholder. Media IDs are de-duplicated across both buckets so the same asset is not shown twice. When a reply count is absent, the parser can derive it from either `subreview` or `reply_reviews`.
 
 The plugin parser already has separate response parsers for first-level comments, detail replies, and flat replies. Implemented in the current PR: encrypted request continuations exist for first-level comments and flat replies; comment and reply media are cached independently from the post's own media rows. Remaining validation is to confirm the server's actual response shape, media resolution, cursor progression, and nested-reply behavior in Iris on a real device. The `sort` field's runtime value for the normal comments screen also remains to be recovered.
 
