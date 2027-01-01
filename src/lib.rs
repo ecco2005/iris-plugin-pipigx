@@ -384,13 +384,36 @@ impl Plugin {
                                 }
                             }
                             if folder_id.is_none() {
-                                let selected_tab = feed::normalize_feed_tab(
-                                    filters
-                                        .get(feed::FEED_TAB_FILTER_ID)
-                                        .map(String::as_str)
-                                        .or(state.feed_tab.as_deref()),
-                                );
-                                match filters.get(feed::ACTIONS_FILTER_ID).map(String::as_str) {
+                                let category_selection = filters
+                                    .get(feed::FEED_TAB_FILTER_ID)
+                                    .map(String::as_str);
+                                // Refresh is an option in 分类. Preserve the active category
+                                // when that action is selected instead of treating it as a feed tab.
+                                let selected_tab = if category_selection == Some(feed::REFRESH_ACTION_ID) {
+                                    state
+                                        .feed_tab
+                                        .as_deref()
+                                        .map(|tab| feed::normalize_feed_tab(Some(tab)))
+                                        .unwrap_or("推荐")
+                                } else {
+                                    feed::normalize_feed_tab(category_selection.or(state.feed_tab.as_deref()))
+                                };
+                                if category_selection == Some(feed::REFRESH_ACTION_ID) {
+                                    reset_recommendation_session(state);
+                                    state.feed_tab = Some(selected_tab.to_owned());
+                                    return match feed::recommend_page_request(None) {
+                                        Ok((direction, next_cursor)) => Self::begin_feed_browse(
+                                            host, state, request_id, direction, next_cursor, None,
+                                        ),
+                                        Err(message) => Ok(vec![source_error(
+                                            request_id,
+                                            message,
+                                            SourceErrorKind::Config,
+                                            None,
+                                        )]),
+                                    };
+                                }
+                                match filters.get(feed::PERSONAL_FILTER_ID).map(String::as_str) {
                                     Some(feed::ACCOUNT_ACTION_ID) => {
                                         let page = state.recommendation_page.clone().unwrap_or_else(|| {
                                             feed::build_feed_page(
@@ -409,24 +432,6 @@ impl Plugin {
                                             Self::account_modal(state),
                                         ]);
                                     }
-                                    Some(feed::REFRESH_ACTION_ID) => {
-                                        reset_recommendation_session(state);
-                                        state.feed_tab = Some(selected_tab.to_owned());
-                                        return match feed::recommend_page_request(None) {
-                                            Ok((direction, next_cursor)) => Self::begin_feed_browse(
-                                                host, state, request_id, direction, next_cursor, None,
-                                            ),
-                                            Err(message) => Ok(vec![source_error(
-                                                request_id,
-                                                message,
-                                                SourceErrorKind::Config,
-                                                None,
-                                            )]),
-                                        };
-                                    }
-                                    _ => {}
-                                }
-                                match filters.get(feed::PERSONAL_FILTER_ID).map(String::as_str) {
                                     Some("likes") => {
                                         return Ok(vec![HostCommand::ProvideSourcePage {
                                             request_id,
@@ -3386,12 +3391,15 @@ mod tests {
                             && action.icon.as_deref() == Some("message-circle"))
                     && page.entries[1].kind == SourceEntryKind::Photo
                     && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.filters.len() == 3
+                    && page.filters.len() == 2
+                    && page.filters[0].label == "分类"
+                    && page.filters[0].options.last().is_some_and(|option|
+                        option.value == feed::REFRESH_ACTION_ID && option.label == "刷新列表")
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
                     && page.filters[1].label == "我的"
                     && page.filters[1].required
-                    && page.filters[2].id == feed::ACTIONS_FILTER_ID
-                    && page.filters[2].required
+                    && page.filters[1].options.last().is_some_and(|option|
+                        option.value == feed::ACCOUNT_ACTION_ID && option.label == "登录 / 切换账号")
         ));
 
         // Exercise the same Reply<HostCommand> JSON boundary used by iris_on_event.
@@ -3406,12 +3414,15 @@ mod tests {
                             && action.label == "评论：这条评论值得一看")
                     && page.entries[1].kind == SourceEntryKind::Photo
                     && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
-                    && page.filters.len() == 3
+                    && page.filters.len() == 2
+                    && page.filters[0].label == "分类"
+                    && page.filters[0].options.last().is_some_and(|option|
+                        option.value == feed::REFRESH_ACTION_ID && option.label == "刷新列表")
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
                     && page.filters[1].label == "我的"
                     && page.filters[1].required
-                    && page.filters[2].id == feed::ACTIONS_FILTER_ID
-                    && page.filters[2].required)));
+                    && page.filters[1].options.last().is_some_and(|option|
+                        option.value == feed::ACCOUNT_ACTION_ID && option.label == "登录 / 切换账号"))));
 
         // Opening a comment page and returning to the root must restore the
         // exact recommendation snapshot without starting another upstream request.
