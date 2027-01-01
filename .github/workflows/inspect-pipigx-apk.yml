@@ -261,5 +261,35 @@ jobs:
           nl -ba "$VM" | sed -n '455,585p'
           echo '=== Any page-source sort config usage ==='
           grep -RInE 'ReviewsSortConfig|sortInfo\\.sort|f29519p|preRid|pre_rid|nextCB' "$SRC/cn/xiaochuankeji/zuiyouLite" --include='*.java' | sed -n '1,320p' || true
+      - name: Inspect real Collection screen request and DTOs
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          echo '=== COLLECTION SCREEN SOURCE FILES ==='
+          find "$SRC/ui/user/collection" -maxdepth 2 -type f -name '*.java' -print 2>/dev/null | sort
+          for file in \
+            "$SRC/ui/user/collection/CollectionModel.java" \
+            "$SRC/ui/user/collection/FragmentCollection.java" \
+            "$SRC/ui/user/collection/CollectionAdapter.java" \
+            "$SRC/api/post/PostListService.java" \
+            "$SRC/api/user/UserService.java" \
+            "$SRC/data/CollectionBean.java" \
+            "$SRC/json/CollectionListJson.java" \
+            "$SRC/json/post/PostListJson.java"; do
+            if [ -f "$file" ]; then
+              echo "=== COLLECTION TARGET: $file ($(wc -l < "$file") lines) ==="
+              nl -ba "$file" | sed -n '1,520p'
+            fi
+          done
+          echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
+          grep -RInE '@(o|GET|POST)|/[^"]*(collect|collection|favorite|favourite|like)' "$SRC/api" \
+            --include='*.java' | grep -Ei 'collect|collection|favorite|favourite|like|@o' | sed -n '1,360p' || true
+          echo '=== COLLECTION API CALLERS ==='
+          grep -RInE 'CollectionModel|FragmentCollection|collect|collection|favorite|favourite' "$SRC/ui/user" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,360p' || true
+          echo '=== RESPONSE MODELS WITH COLLECTION FIELDS ==='
+          grep -RInE '@SerializedName\("(list|data|videoList|postList|next_cb|nextCB|more|collect|collection|favorites)"\)|class .*Collection|class .*Collect' \
+            "$SRC/json" "$SRC/data" --include='*.java' | sed -n '1,360p' || true
       - name: Complete focused source inspection
-        run: echo "Focused APK inspection completed"
+        run: echo "Focused APK collection inspection completed"
