@@ -1904,10 +1904,12 @@ impl Plugin {
                     Ok(page) => page,
                     Err(message) => return Ok(vec![pending_error(pending.request_id, false, message, SourceErrorKind::NotFound)]),
                 };
-                let (mut page, cached) = build_comments_page(&post_id, page_index, replies);
-                page.folder_id = Some(format!("comment:{post_id}:{parent_comment_id}"));
-                page.parent_id = Some(format!("{}{}", feed::COMMENTS_FOLDER_PREFIX, post_id));
-                page.title = format!("评论回复 · {parent_comment_id}");
+                let (page, cached) = build_comment_replies_page(
+                    &post_id,
+                    &parent_comment_id,
+                    page_index,
+                    replies,
+                );
                 for (entry_id, media) in cached { state.feed_media.insert(entry_id, media); }
                 while state.feed_media.len() > 512 {
                     let Some(oldest) = state.feed_media.keys().next().cloned() else { break; };
@@ -2254,6 +2256,19 @@ fn build_comments_page(
             label: "皮皮搞笑 · 推荐".to_owned(),
         }],
     };
+    (page, cached)
+}
+
+fn build_comment_replies_page(
+    post_id: &str,
+    parent_comment_id: &str,
+    page_index: u32,
+    replies: parser::ParsedCommentPage,
+) -> (SourcePage, Vec<(String, feed::FeedMedia)>) {
+    let (mut page, cached) = build_comments_page(post_id, page_index, replies);
+    page.folder_id = Some(format!("comment:{post_id}:{parent_comment_id}"));
+    page.parent_id = Some(format!("{}{}", feed::COMMENTS_FOLDER_PREFIX, post_id));
+    page.title = format!("评论回复 · {parent_comment_id}");
     (page, cached)
 }
 
@@ -2604,6 +2619,40 @@ mod tests {
         assert_eq!(page.entries[0].id, "comment:12345:71020");
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert!(page.entries[0].badge.as_deref().unwrap().contains("4 条回复"));
+    }
+
+    #[test]
+    fn comment_replies_page_keeps_parent_folder_and_media_actions() {
+        let replies = crate::parser::ParsedCommentPage {
+            comments: vec![crate::parser::ParsedComment {
+                id: "71021".to_owned(),
+                author: Some("回复作者".to_owned()),
+                text: "回复中的视频".to_owned(),
+                parent_id: Some("71020".to_owned()),
+                reply_count: 0,
+                media: vec![MediaItem {
+                    kind: MediaKind::Video,
+                    id: "81021".to_owned(),
+                    url: "https://video03.szsttkj.com/comment/81021.mp4".to_owned(),
+                    cover: None,
+                }],
+            }],
+            next_cursor: Some("reply-next".to_owned()),
+            has_more: true,
+        };
+
+        let (page, cached) = super::build_comment_replies_page("12345", "71020", 4, replies);
+        assert_eq!(page.folder_id.as_deref(), Some("comment:12345:71020"));
+        assert_eq!(page.parent_id.as_deref(), Some("comments:12345"));
+        assert_eq!(page.title, "评论回复 · 71020");
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[0].id, "comment:12345:71021");
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[1].actions.len(), 2);
+        assert_eq!(cached.len(), 1);
+        let cursor: Value = serde_json::from_str(page.next_page.as_deref().unwrap()).unwrap();
+        assert_eq!(cursor["page"], 5);
+        assert_eq!(cursor["next_cb"], "reply-next");
     }
 
     #[test]
