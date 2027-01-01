@@ -2074,12 +2074,13 @@ impl Plugin {
             {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    return Ok(vec![pending_error(
-                        pending.request_id,
-                        is_password_login,
+                    return Self::pending_failed(
+                        host,
+                        state,
+                        pending,
                         format!("解密皮皮搞笑响应失败：{error}"),
                         SourceErrorKind::Network,
-                    )]);
+                    );
                 }
             }
         } else {
@@ -2089,12 +2090,13 @@ impl Plugin {
         let value: Value = match iris_plugin_sdk::serde_json::from_slice(&response_bytes) {
             Ok(value) => value,
             Err(_) => {
-                return Ok(vec![pending_error(
-                    pending.request_id,
-                    is_password_login,
+                return Self::pending_failed(
+                    host,
+                    state,
+                    pending,
                     "皮皮搞笑返回了无法识别的数据",
                     SourceErrorKind::Network,
-                )]);
+                );
             }
         };
 
@@ -2232,6 +2234,15 @@ impl Plugin {
             PendingKind::CommentPreview { batch_id, post_id } => {
                 let preview = first_comment_preview(&value);
                 Self::finish_comment_preview(host, state, batch_id, post_id, preview)
+            }
+            PendingKind::CommentPreview { batch_id, post_id } => {
+                Self::finish_comment_preview(
+                    host,
+                    state,
+                    batch_id,
+                    post_id,
+                    first_comment_preview(&value),
+                )
             }
             PendingKind::Comments { post_id, page_index } => {
                 let comments = match parser::parse_review_response(&value) {
