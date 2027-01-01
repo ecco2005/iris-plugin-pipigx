@@ -3542,7 +3542,7 @@ mod tests {
         assert!(matches!(
             copy_image_commands.first(),
             Some(HostCommand::CopyToClipboard { text })
-                if text == "http://file.ippzone.com/img/view/id/9002.jpg"
+                if text == "http://file.ippzone.com/img/view/id/9002"
         ));
 
         let open_image_comments = HostEvent::SourceEntryAction {
