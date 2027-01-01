@@ -3424,6 +3424,26 @@ mod tests {
                     && page.filters[1].options.last().is_some_and(|option|
                         option.value == feed::ACCOUNT_ACTION_ID && option.label == "登录 / 切换账号"))));
 
+        // Choosing the account option under 我的 keeps the recommendation page and opens the account dialog.
+        let account_selection = HostEvent::SourceBrowse {
+            request_id: Id(149),
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            page: None,
+            query: None,
+            filters: [(feed::PERSONAL_FILTER_ID.to_owned(), feed::ACCOUNT_ACTION_ID.to_owned())].into(),
+        };
+        let account_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, account_selection),
+        );
+        assert_eq!(account_commands.len(), 2);
+        assert!(matches!(
+            account_commands.first(),
+            Some(HostCommand::ProvideSourcePage { page, .. })
+                if page.filters.len() == 2 && page.filters[1].label == "我的"
+        ));
         // Opening a comment page and returning to the root must restore the
         // exact recommendation snapshot without starting another upstream request.
         let comments_browse = HostEvent::SourceBrowse {
@@ -3582,6 +3602,27 @@ mod tests {
             feed::recommend_page_request(state.feed_cursor.as_deref()).unwrap(),
             ("up", "down:1".to_owned())
         );
+
+        // The refresh option lives inside 分类 and must retain the active category.
+        let refresh_from_category = HostEvent::SourceBrowse {
+            request_id: Id(201),
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            page: None,
+            query: None,
+            filters: [(feed::FEED_TAB_FILTER_ID.to_owned(), feed::REFRESH_ACTION_ID.to_owned())].into(),
+        };
+        let commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, refresh_from_category),
+        );
+        assert!(commands.is_empty());
+        let (_, task) = host.pop();
+        assert!(matches!(task, Task::HttpStart { url, .. } if url.contains("/index/recommend")));
+        let state = plugin.windows.get(&window_id).unwrap();
+        assert!(state.feed_session_id.is_some());
+        assert_eq!(state.feed_tab.as_deref(), Some("视频"));
     }
 
     #[test]
