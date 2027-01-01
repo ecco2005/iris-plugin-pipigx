@@ -1963,6 +1963,133 @@ impl Plugin {
     }
 }
 
+fn build_comments_page(
+    post_id: &str,
+    page_index: u32,
+    comments: parser::ParsedCommentPage,
+) -> (SourcePage, Vec<(String, feed::FeedMedia)>) {
+    let referer = format!("https://h5.ippzone.com/pp/post/{post_id}");
+    let mut entries = Vec::new();
+    let mut cached = Vec::new();
+    for comment in comments.comments {
+        let author = comment.author.as_deref()
+            .map(|value| parser::sanitize_source_text(value, 128, true))
+            .filter(|value| !value.is_empty());
+        let text = parser::sanitize_source_text(&comment.text, 700, false);
+        entries.push(SourceEntry {
+            playback_id: None,
+            details: None,
+            id: format!("comment:{post_id}:{}", comment.id),
+            name: author.as_ref().map(|name| format!("{name}：{}", if text.is_empty() { "评论" } else { &text }))
+                .unwrap_or_else(|| if text.is_empty() { format!("评论 {}", comment.id) } else { text.clone() }),
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: author.clone(),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some(if comment.reply_count > 0 {
+                format!("评论 · {} 条回复", comment.reply_count)
+            } else {
+                "评论".to_owned()
+            }),
+            description: (!text.is_empty()).then_some(text.clone()),
+            watched_ratio: None,
+            actions: Vec::new(),
+            playable_folder: false,
+        });
+        for (index, media) in comment.media.iter().enumerate() {
+            let entry_id = format!("comment-media:{post_id}:{}:{}:{index}", comment.id, media.id);
+            let kind = match media.kind {
+                parser::MediaKind::Video => SourceEntryKind::Video,
+                parser::MediaKind::Image => SourceEntryKind::Photo,
+            };
+            let media_title = if text.is_empty() {
+                format!("{} · 评论媒体 {}", author.as_deref().unwrap_or("皮友"), index + 1)
+            } else {
+                format!("{} · {}", author.as_deref().unwrap_or("皮友"), parser::sanitize_source_text(&text, 300, true))
+            };
+            entries.push(SourceEntry {
+                playback_id: None,
+                details: Some(MediaDetails {
+                    creator: author.clone(),
+                    cover: None,
+                    ..MediaDetails::default()
+                }),
+                id: entry_id.clone(),
+                name: media_title.clone(),
+                kind,
+                size: None,
+                modified_secs: None,
+                duration: None,
+                subtitle: author.clone(),
+                variants: Vec::new(),
+                thumbnail: Some(RemoteResource {
+                    url: media.cover.as_deref().unwrap_or(&media.url).to_owned(),
+                    headers: vec![("Referer".into(), referer.clone())],
+                    origin_grant: None,
+                }),
+                badge: Some(if media.kind == parser::MediaKind::Video { "评论视频" } else { "评论图片" }.to_owned()),
+                description: (!text.is_empty()).then_some(text.clone()),
+                watched_ratio: None,
+                actions: if media.kind == parser::MediaKind::Video {
+                    vec![
+                        EntryActionSpec {
+                            id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
+                            label: "复制视频直链".to_owned(),
+                            icon: Some("share".to_owned()),
+                        },
+                        EntryActionSpec {
+                            id: feed::SHARE_POST_ACTION_ID.to_owned(),
+                            label: "复制原帖链接".to_owned(),
+                            icon: Some("link".to_owned()),
+                        },
+                    ]
+                } else { Vec::new() },
+                playable_folder: false,
+            });
+            cached.push((entry_id, feed::FeedMedia {
+                post_id: post_id.to_owned(),
+                media_id: format!("comment-{}-{}", comment.id, media.id),
+                index,
+                url: media.url.clone(),
+                cover: media.cover.clone(),
+                title: media_title,
+                description: text.clone(),
+                author: author.clone(),
+                kind: media.kind,
+                referer: referer.clone(),
+            }));
+        }
+    }
+    let next_page = if comments.has_more {
+        comments.next_cursor.as_deref().filter(|cursor| !cursor.is_empty()).map(|cursor| {
+            json!({"page": page_index.saturating_add(1), "next_cb": cursor}).to_string()
+        })
+    } else {
+        None
+    };
+    let page = SourcePage {
+        siblings: Vec::new(),
+        revision: None,
+        source_id: feed::SOURCE_ID.to_owned(),
+        folder_id: Some(format!("{}{}", feed::COMMENTS_FOLDER_PREFIX, post_id)),
+        parent_id: None,
+        title: format!("评论 · 帖子 {post_id}"),
+        entries,
+        next_page,
+        authenticated: true,
+        auth_hint: None,
+        filters: Vec::new(),
+        breadcrumbs: vec![BreadcrumbItem {
+            folder_id: None,
+            label: "皮皮搞笑 · 推荐".to_owned(),
+        }],
+    };
+    (page, cached)
+}
+
 fn activity_kind_key(kind: ActivityKind) -> &'static str {
     match kind {
         ActivityKind::LikedPosts => "liked_posts",
