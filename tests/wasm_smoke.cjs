@@ -313,7 +313,7 @@ async function main() {
   );
   assert.ok(savedAccount, 'successful login writes account credentials to Iris vault');
   assert.deepEqual(JSON.parse(savedAccount.task.value), { mid: 987654, token: 'personal-token' });
-  assert.ok(accountOpen[0].modal.title.includes('皮皮搞笑账号'));
+  assert.ok(accountModal.modal.title.includes('皮皮搞笑账号'));
 
   // Logged-in recommendation requests use the personal mid in the host request header.
   callEvent(windowEvent({
