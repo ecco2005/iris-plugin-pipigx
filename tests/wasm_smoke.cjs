@@ -277,11 +277,11 @@ async function main() {
     x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
   ).length, feedRequestCountBeforeComments, 'returning from comments must not fetch recommendations again');
 
-  // Login opens from the top 操作 filter; the current page remains intact.
+  // Login opens from 我的 → 登录 / 切换账号; the current page remains intact.
   const accountOpen = callEvent(windowEvent({
     event: 'source_browse', request_id: '122', source_id: 'recommend',
     folder_id: null, page: null, query: null,
-    filters: { pipi_actions: 'manage_pipigx_account' },
+    filters: { pipi_personal: 'manage_pipigx_account' },
   }), 'OpenPipiAccountModal');
   const accountModal = accountOpen.find(command => command.command === 'open_modal');
   assert.ok(accountModal, 'account modal is opened from the top menu');
