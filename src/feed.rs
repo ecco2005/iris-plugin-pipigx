@@ -982,7 +982,7 @@ mod tests {
         let (page, media) =
             build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 8);
+        assert_eq!(page.entries.len(), 4);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
@@ -1001,7 +1001,7 @@ mod tests {
                 .contains("悬停本行")
         );
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.filters.len(), 1);
+        assert_eq!(page.filters.len(), 2);
         assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
         assert_eq!(
             page.filters[0]
@@ -1012,21 +1012,27 @@ mod tests {
             ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"]
         );
         assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
-        assert_eq!(page.entries[1].id, LIKED_FOLDER_ID);
-        assert_eq!(page.entries[2].id, FAVORITES_FOLDER_ID);
-        assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
-        assert_eq!(page.entries[4].id, MARK_EYE_FOLDER_ID);
-        assert_eq!(page.entries[5].kind, SourceEntryKind::Video);
-        assert_eq!(page.entries[5].actions.len(), 2);
-        assert_eq!(page.entries[5].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
-        assert_eq!(page.entries[5].actions[0].label, "复制视频直链");
-        assert_eq!(page.entries[5].actions[1].id, super::SHARE_POST_ACTION_ID);
-        assert_eq!(page.entries[5].actions[1].label, "复制原帖链接");
-        assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
-        assert!(page.entries[6].actions.is_empty());
-        assert_eq!(page.entries[7].kind, SourceEntryKind::Folder);
-        assert_eq!(page.entries[7].id, "comments:123");
-        assert_eq!(page.entries[7].name, "💬 查看评论 · 123");
+        assert_eq!(page.filters[1].id, super::PERSONAL_FILTER_ID);
+        assert_eq!(
+            page.filters[1]
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect::<Vec<_>>(),
+            ["我的点赞", "我的收藏", "浏览历史", "插眼"]
+        );
+        assert_eq!(page.filters[1].selected, None);
+        assert_eq!(page.entries[1].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[1].actions.len(), 2);
+        assert_eq!(page.entries[1].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(page.entries[1].actions[0].label, "复制视频直链");
+        assert_eq!(page.entries[1].actions[1].id, super::SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[1].actions[1].label, "复制原帖链接");
+        assert_eq!(page.entries[2].kind, SourceEntryKind::Photo);
+        assert!(page.entries[2].actions.is_empty());
+        assert_eq!(page.entries[3].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[3].id, "comments:123");
+        assert_eq!(page.entries[3].name, "💬 查看评论 · 123");
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
