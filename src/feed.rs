@@ -663,7 +663,7 @@ pub fn build_feed_page(
                         })
                         .collect(),
                     selected: Some(tab.to_owned()),
-                    required: false,
+                    required: true,
                 },
                 SourceFilter {
                     id: PERSONAL_FILTER_ID.to_owned(),
@@ -964,6 +964,7 @@ mod tests {
             ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"]
         );
         assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
+        assert!(page.filters[0].required);
         assert_eq!(page.filters[1].id, super::PERSONAL_FILTER_ID);
         assert_eq!(page.filters[1].label, "我的");
         assert_eq!(
