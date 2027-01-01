@@ -5,7 +5,7 @@ mod comments;
 mod feed;
 mod parser;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iris_plugin_sdk::ui::{self, ModalBuilder};
 use iris_plugin_sdk::{
