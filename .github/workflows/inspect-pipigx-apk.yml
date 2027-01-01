@@ -200,5 +200,23 @@ jobs:
           fi
           echo '=== API SERVICE IMPLEMENTATION REFERENCES ==='
           grep -RInE 'postReviewList\(|reviewsV2|new PostDetailService|PostDetailService' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,240p' || true
+
+      - name: Resolve first-level comment constants and shared request context
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== TombstoneParser keyProcessId declaration ==='
+          grep -RInE 'class TombstoneParser|keyProcessId[[:space:]]*=' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,100p' || true
+          echo '=== d1.a shared JSON context helper ==='
+          if [ -f /tmp/pipigx-src/sources/d1/a.java ]; then
+            nl -ba /tmp/pipigx-src/sources/d1/a.java | sed -n '1,240p'
+          else
+            grep -RIlE 'class a' /tmp/pipigx-src/sources/d1 --include='*.java' | sed -n '1,40p'
+          fi
+          echo '=== Honor SDK E1 declaration ==='
+          grep -RInE 'E1[[:space:]]*=|class c' /tmp/pipigx-src/sources/com/hihonor/adsdk/adsconversiontools/report --include='*.java' | sed -n '1,120p' || true
+          echo '=== Candidate request key constants and obfuscated field aliases ==='
+          grep -RInE 'keyProcessId|@SerializedName\(TombstoneParser.keyProcessId\)|report.c.a.E1' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,180p' || true
+
       - name: Complete focused source inspection
         run: echo "Focused APK inspection completed"
