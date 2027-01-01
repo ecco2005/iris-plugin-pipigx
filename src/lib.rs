@@ -3078,6 +3078,46 @@ mod tests {
                     && page.filters[2].id == feed::ACTIONS_FILTER_ID
                     && page.filters[2].required)));
 
+        // Opening a comment page and returning to the root must restore the
+        // exact recommendation snapshot without starting another upstream request.
+        let comments_browse = HostEvent::SourceBrowse {
+            request_id: Id(150),
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: Some(format!("{}123", feed::COMMENTS_FOLDER_PREFIX)),
+            page: None,
+            query: None,
+            filters: Default::default(),
+        };
+        let commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, comments_browse),
+        );
+        assert!(commands.is_empty());
+        let (_, comment_task) = host.pop();
+        assert!(matches!(comment_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2")));
+
+        let return_to_root = HostEvent::SourceBrowse {
+            request_id: Id(151),
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            page: None,
+            query: None,
+            filters: Default::default(),
+        };
+        let restored = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, return_to_root),
+        );
+        assert!(matches!(
+            restored.as_slice(),
+            [HostCommand::ProvideSourcePage { page, .. }]
+                if page.entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
+                    == ["feed:123:9001:0", "comments:123", "feed:124:9002:0", "comments:124"]
+        ));
+        assert!(host.tasks.is_empty(), "restoring the feed snapshot must not issue HTTP");
+
         let share_video = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
@@ -3423,9 +3463,9 @@ mod tests {
         assert!(state.feed_session_id.is_none());
     }
     #[test]
-    fn reopening_browse_sidebar_refreshes_only_on_visibility_transition() {
+    fn reopening_browse_sidebar_never_refreshes_the_recommendation_feed() {
         use iris_plugin_sdk::{
-            api::v2::{HostCommand, HostEvent, SidebarTab},
+            api::v2::{HostEvent, SidebarTab},
             testing::MockHost,
         };
 
@@ -3441,46 +3481,19 @@ mod tests {
             sidebar_mode,
         };
 
-        // First workspace snapshot seeds state; it must not race the initial browse.
-        assert!(
-            plugin
-                .on_event(&mut host, update(true, SidebarTab::Browse))
-                .unwrap()
-                .is_empty()
-        );
-        // Closing the sidebar arms the next open transition.
-        assert!(
-            plugin
-                .on_event(&mut host, update(false, SidebarTab::Browse))
-                .unwrap()
-                .is_empty()
-        );
-        let commands = plugin
-            .on_event(&mut host, update(true, SidebarTab::Browse))
-            .unwrap();
-        assert!(
-            matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend")
-        );
-
-        // Theme and locale changes while the browse sidebar remains open do not refetch.
-        assert!(
-            plugin
-                .on_event(&mut host, update(true, SidebarTab::Browse))
-                .unwrap()
-                .is_empty()
-        );
-        // Switching to Playlist then back to Browse is also a new browse activation.
-        assert!(
-            plugin
-                .on_event(&mut host, update(true, SidebarTab::Playlist))
-                .unwrap()
-                .is_empty()
-        );
-        let commands = plugin
-            .on_event(&mut host, update(true, SidebarTab::Browse))
-            .unwrap();
-        assert!(
-            matches!(commands.as_slice(), [HostCommand::RefreshSource { source_id }] if source_id == "recommend")
-        );
+        for event in [
+            update(true, SidebarTab::Browse),
+            update(false, SidebarTab::Browse),
+            update(true, SidebarTab::Browse),
+            update(true, SidebarTab::Browse),
+            update(true, SidebarTab::Playlist),
+            update(true, SidebarTab::Browse),
+        ] {
+            assert!(
+                plugin.on_event(&mut host, event).unwrap().is_empty(),
+                "workspace visibility changes must not fetch or refresh a feed"
+            );
+        }
+        assert!(host.tasks.is_empty());
     }
 }
