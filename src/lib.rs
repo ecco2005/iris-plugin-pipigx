@@ -1938,12 +1938,11 @@ impl Plugin {
                     pending.response_headers = headers;
                     if !(200..300).contains(&status) {
                         host.close(stream_handle);
-                        return Ok(vec![pending_error(
-                            pending.request_id,
-                            matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                        return Self::pending_failed(
+                            host, state, pending,
                             format!("皮皮搞笑接口返回 HTTP {status}"),
                             SourceErrorKind::Network,
-                        )]);
+                        );
                     }
                     match host.submit(&Task::HttpRead {
                         handle: stream_handle,
@@ -1956,30 +1955,27 @@ impl Plugin {
                         }
                         Err(error) => {
                             host.close(stream_handle);
-                            Ok(vec![pending_error(
-                                pending.request_id,
-                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                            Self::pending_failed(
+                                host, state, pending,
                                 format!("启动皮皮搞笑响应读取失败：{error:?}"),
                                 SourceErrorKind::Network,
-                            )])
+                            )
                         }
                     }
                 }
                 Ok(HttpResult::Upload { stream_handle, .. }) => {
                     host.close(stream_handle);
-                    Ok(vec![pending_error(
-                        pending.request_id,
-                        matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                    Self::pending_failed(
+                        host, state, pending,
                         "皮皮搞笑接口没有返回响应",
                         SourceErrorKind::Network,
-                    )])
+                    )
                 }
-                Err(error) => Ok(vec![pending_error(
-                    pending.request_id,
-                    matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                Err(error) => Self::pending_failed(
+                    host, state, pending,
                     format!("读取皮皮搞笑接口响应失败：{error}"),
                     SourceErrorKind::Network,
-                )]),
+                ),
             }
         } else {
             match completed::<ReadResult>(result) {
@@ -1990,24 +1986,22 @@ impl Plugin {
                             if let Some(stream) = pending.stream.take() {
                                 host.close(stream);
                             }
-                            return Ok(vec![pending_error(
-                                pending.request_id,
-                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                            return Self::pending_failed(
+                                host, state, pending,
                                 format!("读取皮皮搞笑响应数据失败：{error:?}"),
                                 SourceErrorKind::Network,
-                            )]);
+                            );
                         }
                     };
                     if pending.body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
                         if let Some(stream) = pending.stream.take() {
                             host.close(stream);
                         }
-                        return Ok(vec![pending_error(
-                            pending.request_id,
-                            matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                        return Self::pending_failed(
+                            host, state, pending,
                             "皮皮搞笑返回内容过大，已停止读取",
                             SourceErrorKind::Network,
-                        )]);
+                        );
                     }
                     pending.body.extend_from_slice(&chunk);
                     if read.eof {
@@ -2027,12 +2021,11 @@ impl Plugin {
                         }
                         Err(error) => {
                             host.close(stream);
-                            Ok(vec![pending_error(
-                                pending.request_id,
-                                matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                            Self::pending_failed(
+                                host, state, pending,
                                 format!("继续读取皮皮搞笑响应失败：{error:?}"),
                                 SourceErrorKind::Network,
-                            )])
+                            )
                         }
                     }
                 }
@@ -2040,12 +2033,11 @@ impl Plugin {
                     if let Some(stream) = pending.stream.take() {
                         host.close(stream);
                     }
-                    Ok(vec![pending_error(
-                        pending.request_id,
-                        matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+                    Self::pending_failed(
+                        host, state, pending,
                         format!("读取帖子数据失败：{error}"),
                         SourceErrorKind::Network,
-                    )])
+                    )
                 }
             }
         }
