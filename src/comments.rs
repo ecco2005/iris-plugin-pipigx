@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn reviews_v2_uses_next_cursor_only_when_anchor_ids_absent() {
+    fn reviews_v2_normal_comment_pagination_uses_next_cb_without_anchor_ids() {
         let fields = reviews_v2_fields(ReviewsV2Request {
             post_id: 123, page: 1, next_cb: Some("opaque"), review_ids: &[],
             sort: "hot", page_source: None, first_page_fullplayer: false,
