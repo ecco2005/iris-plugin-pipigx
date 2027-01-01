@@ -1252,7 +1252,7 @@ mod tests {
         assert_eq!(decoded.as_slice(), &bytes[..]);
     }
     #[test]
-    fn long_post_comment_directory_description_stays_within_host_limit() {
+    fn long_image_post_keeps_inline_comment_action_and_bounded_description() {
         let post = ParsedPost {
             id: "123456".to_owned(),
             title: "长文本帖子".to_owned(),
@@ -1266,12 +1266,11 @@ mod tests {
             }],
         };
         let (page, _) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
-        let comments = page
-            .entries
-            .iter()
-            .find(|entry| entry.id == format!("{}123456", super::COMMENTS_FOLDER_PREFIX))
-            .expect("comment folder entry");
-        let description = comments.description.as_deref().expect("description");
+        assert_eq!(page.entries.len(), 1);
+        let image = &page.entries[0];
+        assert_eq!(image.kind, SourceEntryKind::Photo);
+        assert!(image.actions.iter().any(|action| action.id == super::COMMENTS_ACTION_ID));
+        let description = image.description.as_deref().expect("image description");
         assert!(description.len() <= 512, "description={} bytes", description.len());
         assert!(page.entries.iter().filter_map(|entry| entry.description.as_ref()).all(|value| value.len() <= 512));
     }
