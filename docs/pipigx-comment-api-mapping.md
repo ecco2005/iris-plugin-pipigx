@@ -23,7 +23,22 @@ The first-level/flat response DTO exposes `list`, `more`, `next_cb`, and `pre_ri
 
 Verified positional meanings: post ID; page index; current `next_cb`; an optional list of review IDs; current sort value; first-page/reload boolean; and two trailing long values (zero on the initial call, the final anchor value supplied on the later call).
 
-**Still unverified:** the exact JSON property names written by `z7.c.h`. The APK inspection workflow targets `z7/c.java` directly and prints its source after JADX completes. Keep this as an unresolved mapping item until those source lines are available; do not infer HTTP keys from positional argument names.
+The APK's concrete `z7.c.i` request builder (called by `z7.c.h`) now confirms these direct JSON fields for `/review/reviewsV2`:
+
+| JSON key | Exact behavior |
+|---|---|
+| `pid` | post ID (the same `TombstoneParser.keyProcessId` constant used by the confirmed `pid` field on other comment endpoints) |
+| `page` | page index, including `0` on the first page |
+| `pre_rid` | emitted when the final anchor argument is positive; takes precedence over the other cursors |
+| `last_rid` | otherwise emitted when the previous-anchor argument is positive |
+| `next_cb` | otherwise emitted only when the cursor is non-empty |
+| `jump_to_rid` | emitted when the jump/anchor argument is positive |
+| `scenes_type` | constant `3` |
+| `action` | `"fullplayer"` only when the first-page/full-player boolean is true |
+| `audio` | constant `1` |
+| `rids` | review ID list, only when non-empty |
+
+The sort/context string is written under the third-party constant `com.hihonor.adsdk.adsconversiontools.report.c.a.E1`; its literal key is still unresolved. The builder also calls `d1.a.i(json, obj)` to merge shared context fields. The exact behavior of that helper is being inspected separately. Do not guess either unresolved portion.
 
 ## Flat reply call chain
 
