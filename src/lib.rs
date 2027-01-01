@@ -5,7 +5,7 @@ mod comments;
 mod feed;
 mod parser;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use iris_plugin_sdk::ui::{self, ModalBuilder};
 use iris_plugin_sdk::{
@@ -49,6 +49,7 @@ struct WindowState {
     feed_cursor: Option<String>,
     recommendation_page: Option<SourcePage>,
     feed_media: BTreeMap<String, feed::FeedMedia>,
+    comment_preview_batches: BTreeMap<Id, CommentPreviewBatch>,
     account_loaded: bool,
     account_logged_in: bool,
     secret_pending: BTreeMap<Id, SecretContinuation>,
@@ -63,6 +64,7 @@ fn reset_recommendation_session(state: &mut WindowState) {
     state.feed_cursor = None;
     state.recommendation_page = None;
     state.feed_media.clear();
+    state.comment_preview_batches.clear();
 }
 
 struct SecretContinuation {
@@ -99,6 +101,12 @@ struct PendingRequest {
     stream: Option<Id>,
     body: Vec<u8>,
     response_headers: Vec<(String, String)>,
+}
+
+struct CommentPreviewBatch {
+    page: SourcePage,
+    queued_posts: VecDeque<String>,
+    in_flight: usize,
 }
 
 enum PendingKind {
@@ -141,6 +149,10 @@ enum PendingKind {
         post_id: String,
         parent_comment_id: String,
         page_index: u32,
+    },
+    CommentPreview {
+        batch_id: Id,
+        post_id: String,
     },
 }
 
