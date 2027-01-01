@@ -196,7 +196,7 @@ async function main() {
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 9);
+  assert.equal(page.entries.length, 5);
   assert.equal(page.entries[0].kind, 'folder');
   assert.equal(page.entries[0].id, '__refresh_recommendations__');
   assert.match(page.entries[0].name, /刷新推荐/);
@@ -205,29 +205,26 @@ async function main() {
     { id: 'manage_pipigx_account', label: '登录 / 切换皮皮账号', icon: 'info' },
   ]);
   assert.match(page.entries[0].subtitle, /悬停本行可登录皮皮账号/);
-  assert.deepEqual(
-    page.entries.slice(1, 5).map(entry => entry.id),
-    [
-      '__pipigx_my_likes__',
-      '__pipigx_my_favorites__',
-      '__pipigx_play_history__',
-      '__pipigx_mark_eye__',
-    ],
-  );
-  assert.equal(page.entries[5].kind, 'video');
-  assert.deepEqual(page.entries[5].actions, [
+  assert.equal(page.entries[1].kind, 'video');
+  assert.deepEqual(page.entries[1].actions, [
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
   ]);
-  assert.equal(page.entries[6].id, 'comments:123');
-  assert.equal(page.entries[7].kind, 'photo');
-  assert.equal(page.entries[8].id, 'comments:124');
-  assert.equal(page.entries[8].kind, 'folder');
-  assert.equal(page.filters.length, 1);
+  assert.equal(page.entries[2].id, 'comments:123');
+  assert.equal(page.entries[3].kind, 'photo');
+  assert.equal(page.entries[4].id, 'comments:124');
+  assert.equal(page.entries[4].kind, 'folder');
+  assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
     ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单']);
   assert.equal(page.filters[0].selected, '推荐');
+  assert.equal(page.filters[1].id, 'pipi_personal');
+  assert.deepEqual(page.filters[1].options.map(option => option.value),
+    ['likes', 'favorites', 'history', 'mark_eye']);
+  assert.deepEqual(page.filters[1].options.map(option => option.label),
+    ['我的点赞', '我的收藏', '浏览历史', '插眼']);
+  assert.equal(page.filters[1].selected, null);
   assert.equal(page.next_page, 'down:1');
 
   // The account action is a second button on the always-present refresh row.
