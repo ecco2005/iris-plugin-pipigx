@@ -2675,6 +2675,40 @@ fn recommendation_page_request(
     feed::recommend_page_request(cursor)
 }
 
+fn update_comment_preview_label(page: &mut SourcePage, post_id: &str, preview: &str) {
+    let entry_prefix = format!("feed:{post_id}:");
+    let excerpt = parser::sanitize_source_text(preview, 108, true);
+    if excerpt.is_empty() {
+        return;
+    }
+    let label = format!("评论：{excerpt}");
+    for entry in &mut page.entries {
+        if !entry.id.starts_with(&entry_prefix) {
+            continue;
+        }
+        if let Some(action) = entry
+            .actions
+            .iter_mut()
+            .find(|action| action.id == feed::COMMENTS_ACTION_ID)
+        {
+            action.label.clone_from(&label);
+        }
+    }
+}
+
+fn first_comment_preview(raw: &Value) -> Option<String> {
+    let page = parser::parse_review_response(raw).ok()?;
+    let comment = page.comments.into_iter().next()?;
+    let text = parser::sanitize_source_text(&comment.text, 108, true);
+    if !text.is_empty() {
+        return Some(text);
+    }
+    comment.media.first().map(|media| match media.kind {
+        parser::MediaKind::Video => "含视频评论".to_owned(),
+        parser::MediaKind::Image => "含图片评论".to_owned(),
+    })
+}
+
 fn pending_error(
     request_id: Id,
     is_password_login: bool,
