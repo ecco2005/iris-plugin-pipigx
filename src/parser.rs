@@ -1441,6 +1441,34 @@ mod tests {
     }
 
     #[test]
+    fn parses_reply_video_from_svideos_array_without_imgs() {
+        let data = json!({
+            "data": {
+                "list": [{
+                    "id": 71005,
+                    "mname": "视频回复作者",
+                    "review": "回复里直接带视频数组",
+                    "svideos": [{
+                        "id": 81015,
+                        "urlsrc": "https://video03.szsttkj.com/comment/reply-81015.mp4",
+                        "cover_urls": ["https://file.ippzone.com/comment/reply-81015-cover.jpg"]
+                    }]
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+
+        let page = super::parse_flat_sub_reviews_response(&data).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].id, "71005");
+        assert_eq!(page.comments[0].media.len(), 1);
+        assert_eq!(page.comments[0].media[0].kind, MediaKind::Video);
+        assert_eq!(page.comments[0].media[0].id, "81015");
+        assert_eq!(page.comments[0].media[0].url, "https://video03.szsttkj.com/comment/reply-81015.mp4");
+        assert_eq!(page.comments[0].media[0].cover.as_deref(), Some("https://file.ippzone.com/comment/reply-81015-cover.jpg"));
+    }
+    #[test]
     fn accepts_empty_comment_page_and_surfaces_comment_api_errors() {
         let empty = json!({"ret": 1, "data": {"list": [], "more": 0, "next_cb": ""}});
         let page = super::parse_review_response(&empty).unwrap();
