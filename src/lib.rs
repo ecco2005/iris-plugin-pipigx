@@ -2232,10 +2232,6 @@ impl Plugin {
                 )
             }
             PendingKind::CommentPreview { batch_id, post_id } => {
-                let preview = first_comment_preview(&value);
-                Self::finish_comment_preview(host, state, batch_id, post_id, preview)
-            }
-            PendingKind::CommentPreview { batch_id, post_id } => {
                 Self::finish_comment_preview(
                     host,
                     state,
