@@ -272,14 +272,21 @@ jobs:
             "$SRC/ui/user/collection/CollectionModel.java" \
             "$SRC/ui/user/collection/FragmentCollection.java" \
             "$SRC/ui/user/collection/CollectionAdapter.java" \
+            "$SRC/ui/me/MyListModel.java" \
+            "/tmp/pipigx-src/sources/z7/d.java" \
             "$SRC/api/post/PostListService.java" \
+            "$SRC/api/post/PostOperateService.java" \
             "$SRC/api/user/UserService.java" \
-            "$SRC/data/CollectionBean.java" \
-            "$SRC/json/CollectionListJson.java" \
-            "$SRC/json/post/PostListJson.java"; do
+            "$SRC/json/post/PostListJson.java" \
+            "$SRC/json/post/PostListJsonUtil.java" \
+            "$SRC/data/post/PostVideoDataBean.java" \
+            "$SRC/data/h.java"; do
             if [ -f "$file" ]; then
               echo "=== COLLECTION TARGET: $file ($(wc -l < "$file") lines) ==="
-              nl -ba "$file" | sed -n '1,520p'
+              case "$file" in
+                */z7/d.java) nl -ba "$file" | sed -n '1,520p' ;;
+                *) nl -ba "$file" | sed -n '1,520p' ;;
+              esac
             fi
           done
           echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
