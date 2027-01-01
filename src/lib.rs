@@ -1033,6 +1033,208 @@ impl Plugin {
         )
     }
 
+    fn start_comment_preview_batch<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        page: SourcePage,
+        post_ids: Vec<String>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let queued_posts = post_ids.into_iter().collect::<VecDeque<_>>();
+        if queued_posts.is_empty() {
+            return Ok(vec![HostCommand::ProvideSourcePage {
+                request_id,
+                page: Box::new(page),
+            }]);
+        }
+        state.comment_preview_batches.insert(
+            request_id,
+            CommentPreviewBatch {
+                page,
+                queued_posts,
+                in_flight: 0,
+            },
+        );
+        Self::launch_comment_previews(host, state)
+    }
+
+    /// Keep comment preview traffic below Iris' HTTP-connection budget. Failed preview
+    /// lookups are intentionally silent: the compact 评论 action remains usable.
+    fn launch_comment_previews<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        const MAX_IN_FLIGHT: usize = 6;
+        loop {
+            let in_flight = state
+                .comment_preview_batches
+                .values()
+                .map(|batch| batch.in_flight)
+                .sum::<usize>();
+            if in_flight >= MAX_IN_FLIGHT {
+                break;
+            }
+            let next = state
+                .comment_preview_batches
+                .iter_mut()
+                .find_map(|(batch_id, batch)| {
+                    batch
+                        .queued_posts
+                        .pop_front()
+                        .map(|post_id| (batch_id.clone(), post_id))
+                });
+            let Some((batch_id, post_id)) = next else {
+                break;
+            };
+            match Self::begin_comment_preview(host, state, batch_id.clone(), &post_id) {
+                Ok(commands) if commands.is_empty() => {
+                    if let Some(batch) = state.comment_preview_batches.get_mut(&batch_id) {
+                        batch.in_flight += 1;
+                    }
+                }
+                // The preview is best-effort. Do not fail or delay the feed because
+                // one comment endpoint rejects the request or the session is unavailable.
+                Ok(_) | Err(_) => {}
+            }
+        }
+
+        let completed_batches = state
+            .comment_preview_batches
+            .iter()
+            .filter(|(_, batch)| batch.queued_posts.is_empty() && batch.in_flight == 0)
+            .map(|(batch_id, _)| batch_id.clone())
+            .collect::<Vec<_>>();
+        let mut commands = Vec::with_capacity(completed_batches.len());
+        for batch_id in completed_batches {
+            if let Some(batch) = state.comment_preview_batches.remove(&batch_id) {
+                commands.push(HostCommand::ProvideSourcePage {
+                    request_id: batch_id,
+                    page: Box::new(batch.page),
+                });
+            }
+        }
+        Ok(commands)
+    }
+
+    fn begin_comment_preview<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        batch_id: Id,
+        post_id: &str,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let post_id_num = match post_id.parse::<u64>() {
+            Ok(id) if id > 0 => id,
+            _ => {
+                return Ok(vec![source_error(
+                    batch_id,
+                    "评论预览的帖子 ID 无效",
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            }
+        };
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                batch_id,
+                "皮皮搞笑会话尚未建立",
+                SourceErrorKind::Network,
+                None,
+            )]);
+        };
+        if state.crypto.is_none() {
+            match crypto::CryptoSession::new(host) {
+                Ok(session) => state.crypto = Some(session),
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        batch_id,
+                        format!("初始化评论预览加密会话失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
+            }
+        }
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(vec![source_error(
+                    batch_id,
+                    format!("读取评论预览时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
+        };
+        let fields = comments::reviews_v2_fields(comments::ReviewsV2Request {
+            post_id: post_id_num,
+            page: 0,
+            next_cb: None,
+            review_ids: &[],
+            sort: "hot",
+            page_source: None,
+            first_page_fullplayer: true,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        let body = feed::activity_request_body(&guest, timestamp, fields);
+        Self::begin_encrypted_http(
+            host,
+            state,
+            batch_id,
+            &format!("{}/review/reviewsV2", feed::API_BASE),
+            body,
+            PendingKind::CommentPreview {
+                batch_id,
+                post_id: post_id.to_owned(),
+            },
+            guest.mid,
+        )
+    }
+
+    fn finish_comment_preview<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        batch_id: Id,
+        post_id: String,
+        preview: Option<String>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if let Some(batch) = state.comment_preview_batches.get_mut(&batch_id) {
+            batch.in_flight = batch.in_flight.saturating_sub(1);
+            if let Some(preview) = preview.as_deref() {
+                update_comment_preview_label(&mut batch.page, &post_id, preview);
+            }
+        }
+        if let (Some(preview), Some(page)) = (preview.as_deref(), state.recommendation_page.as_mut()) {
+            update_comment_preview_label(page, &post_id, preview);
+        }
+        Self::launch_comment_previews(host, state)
+    }
+
+    fn pending_failed<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        pending: PendingRequest,
+        message: impl Into<String>,
+        kind: SourceErrorKind,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if let PendingKind::CommentPreview { batch_id, post_id } = &pending.kind {
+            return Self::finish_comment_preview(
+                host,
+                state,
+                batch_id.clone(),
+                post_id.clone(),
+                None,
+            );
+        }
+        Ok(vec![pending_error(
+            pending.request_id,
+            matches!(&pending.kind, PendingKind::PasswordLogin { .. }),
+            message,
+            kind,
+        )])
+    }
+
     fn begin_comments_browse<H: Host>(
         host: &mut H,
         state: &mut WindowState,
