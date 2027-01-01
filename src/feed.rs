@@ -1262,9 +1262,9 @@ mod tests {
             author: Some("皮友".to_owned()),
             text: "长".repeat(256),
             media: vec![MediaItem {
-                kind: MediaKind::Video,
+                kind: MediaKind::Image,
                 id: "9001".to_owned(),
-                url: "https://video03.szsttkj.com/video/9001.mp4".to_owned(),
+                url: "https://file.ippzone.com/img/view/id/9001.jpg".to_owned(),
                 cover: None,
             }],
         };
