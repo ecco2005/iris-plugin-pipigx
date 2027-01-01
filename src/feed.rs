@@ -106,6 +106,17 @@ pub fn activity_request_body(guest: &GuestIdentity, timestamp: u64, extra: Value
     body.to_string()
 }
 
+/// Mirror the exact POST body used by the Android CollectionModel via z7.d.e/f.
+pub fn favorites_request_body(mid: u64, next_cb: &str) -> String {
+    json!({
+        "next_cb": next_cb,
+        "mid": mid,
+        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+        "scenes_type": 4
+    })
+    .to_string()
+}
+
 /// Convert recent Iris playback records to a secret-store-friendly JSON array.
 pub fn history_to_value(items: &[FeedMedia]) -> Value {
     Value::Array(
@@ -833,6 +844,17 @@ mod tests {
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
         assert_eq!(feed_body["h_did"], guest.did);
+    }
+
+    #[test]
+    fn favorites_request_matches_android_collection_model_exact_body() {
+        let body: serde_json::Value =
+            serde_json::from_str(&super::favorites_request_body(8281720543066, "")).unwrap();
+        assert_eq!(body["next_cb"], "");
+        assert_eq!(body["mid"], 8281720543066u64);
+        assert_eq!(body["c_types"], json!([1, 2, 111, 101, 103, 104, 107, 108]));
+        assert_eq!(body["scenes_type"], 4);
+        assert_eq!(body.as_object().unwrap().len(), 4);
     }
 
     #[test]
