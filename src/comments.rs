@@ -176,6 +176,24 @@ mod tests {
     }
 
     #[test]
+    fn reviews_v2_first_page_without_target_review_omits_rids() {
+        let fields = reviews_v2_fields(ReviewsV2Request {
+            post_id: 123,
+            page: 0,
+            next_cb: None,
+            review_ids: &[],
+            sort: "hot",
+            page_source: None,
+            first_page_fullplayer: true,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
+        });
+        assert_eq!(fields["action"], json!("fullplayer"));
+        assert!(fields.get("rids").is_none());
+    }
+
+    #[test]
     fn reviews_v2_cursor_precedence_matches_android_builder() {
         let fields = reviews_v2_fields(ReviewsV2Request {
             post_id: 123, page: 2, next_cb: Some("next"), review_ids: &[],
