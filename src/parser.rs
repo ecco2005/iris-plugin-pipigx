@@ -297,10 +297,13 @@ pub fn parse_post_response(raw: &Value, requested_pid: &str) -> Result<ParsedPos
 fn video_for_id<'a>(videos: Option<&'a Value>, id: &str) -> Option<&'a Value> {
     let videos = videos?;
     videos.get(id).or_else(|| {
-        videos
-            .as_array()?
-            .iter()
-            .find(|video| video.get("id").map(value_as_id).as_deref() == Some(id))
+        videos.as_array()?.iter().find(|video| {
+            ["id", "media_id", "video_id"]
+                .iter()
+                .find_map(|key| video.get(*key).map(value_as_id))
+                .as_deref()
+                == Some(id)
+        })
     })
 }
 
@@ -550,7 +553,10 @@ fn append_video_payloads(videos: Option<&Value>, media: &mut Vec<MediaItem>) {
         }
     } else if let Some(video_list) = videos.as_array() {
         for video in video_list {
-            let media_id = video.get("id").map(value_as_id).unwrap_or_default();
+            let media_id = ["id", "media_id", "video_id"]
+                .iter()
+                .find_map(|key| video.get(*key).map(value_as_id))
+                .unwrap_or_default();
             push_video_payload(media, &media_id, video);
         }
     }
