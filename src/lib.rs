@@ -12,7 +12,7 @@ use iris_plugin_sdk::{
     api::{
         RemoteResource, SourceEntryKind, SourceErrorKind,
         v2::{
-            ErrorCode, Generation, HostCommand, HostEvent, Id, SidebarTab,
+            ErrorCode, Generation, HostCommand, HostEvent, Id,
             source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
             task::{CredentialBucket, Task},
             task_result::{HttpResult, ReadResult, StoreRead, StoreWrite},
@@ -35,8 +35,6 @@ const USER_AGENT: &str =
 #[derive(Default)]
 pub struct Plugin {
     windows: BTreeMap<Id, WindowState>,
-    /// Whether the recommendation browser was visible in the last workspace update.
-    browse_sidebar_visible: Option<bool>,
 }
 
 #[derive(Default)]
@@ -153,15 +151,9 @@ impl Plugin {
         event: HostEvent<Value>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         match event {
-            HostEvent::WorkspaceChanged {
-                sidebar_open,
-                sidebar_mode,
-                ..
-            } => {
-                let browse_visible = sidebar_open && sidebar_mode == SidebarTab::Browse;
+            HostEvent::WorkspaceChanged { .. } => {
                 // Merely reopening the Browse sidebar must not fetch a new feed.
                 // Recommendation updates are explicit through the top-bar Refresh menu.
-                self.browse_sidebar_visible = Some(browse_visible);
                 Ok(Vec::new())
             }
             HostEvent::WindowClosed { window } => {
@@ -1958,7 +1950,22 @@ impl Plugin {
                     &tab,
                 );
                 if is_root_page {
-                    state.recommendation_page = Some(page.clone());
+                    let mut snapshot = state
+                        .recommendation_page
+                        .take()
+                        .filter(|cached| cached.folder_id.is_none() && cached.title == page.title)
+                        .unwrap_or_else(|| page.clone());
+                    let mut seen: BTreeSet<String> =
+                        snapshot.entries.iter().map(|entry| entry.id.clone()).collect();
+                    for entry in &page.entries {
+                        if seen.insert(entry.id.clone()) {
+                            snapshot.entries.push(entry.clone());
+                        }
+                    }
+                    snapshot.next_page = page.next_page.clone();
+                    snapshot.filters = page.filters.clone();
+                    snapshot.title = page.title.clone();
+                    state.recommendation_page = Some(snapshot);
                 }
                 for (entry_id, media) in cached {
                     state.feed_media.insert(entry_id, media);
