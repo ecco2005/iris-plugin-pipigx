@@ -496,6 +496,40 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
     }
 }
 
+/// Parse /favorites/post/list exactly as the Android CollectionModel does:
+/// its PostListJson.list is already a flat array of PostDataBean records, each
+/// identified by c_type and carrying imgs + videos fields.
+pub fn parse_favorites_response(raw: &Value) -> Result<Vec<ParsedPost>, String> {
+    let list = raw
+        .pointer("/data/list")
+        .and_then(Value::as_array)
+        .or_else(|| raw.get("list").and_then(Value::as_array))
+        .ok_or_else(|| {
+            api_error(raw).unwrap_or_else(|| "收藏接口没有返回 PostListJson.list".to_owned())
+        })?;
+    if list.is_empty() {
+        if let Some(message) = api_error(raw) {
+            return Err(message);
+        }
+        return Ok(Vec::new());
+    }
+
+    // Native PostListJsonUtil skips list objects that do not carry c_type before
+    // converting each remaining object to PostDataBean. Avoid recursive discovery
+    // here: a favorite list is not a marked-comment wrapper.
+    let posts: Vec<Value> = list
+        .iter()
+        .filter(|item| item.get("c_type").is_some())
+        .cloned()
+        .collect();
+    if posts.is_empty() {
+        return Err("收藏接口返回了列表，但条目缺少原版 PostDataBean.c_type 字段".to_owned());
+    }
+    parse_post_items(&posts).map_err(|message| {
+        api_error(raw).unwrap_or_else(|| format!("收藏列表解析失败：{message}"))
+    })
+}
+
 /// Parse the first-level comment list returned by /review/reviewsV2.
 /// The Android 2.99.425 client models this response as {list, more, next_cb}.
 pub fn parse_review_response(raw: &Value) -> Result<ParsedCommentPage, String> {
@@ -799,10 +833,14 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
                 if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
                     continue;
                 }
+                // ServerImageBean.video is an integer status. Treat every positive
+                // status as video, not only the value 1, matching native isVideo()
+                // behavior across the app's image/video card variants.
                 let is_video = img.get("video").is_some_and(|v| {
                     v.as_bool() == Some(true)
-                        || v.as_i64() == Some(1)
-                        || v.as_str() == Some("1")
+                        || v.as_i64().is_some_and(|value| value > 0)
+                        || v.as_u64().is_some_and(|value| value > 0)
+                        || v.as_str().is_some_and(|value| value.parse::<i64>().is_ok_and(|n| n > 0))
                         || v.is_object()
                 }) || img
                     .get("type")
@@ -1088,6 +1126,72 @@ mod tests {
             super::parse_activity_response(&data).unwrap_err(),
             "请先登录后查看收藏内容"
         );
+    }
+
+    #[test]
+    fn parses_native_post_data_bean_favorites_from_flat_post_list() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [
+                    {
+                        "c_type": 1,
+                        "id": 905987639842u64,
+                        "content": "原版 PostDataBean 图文收藏",
+                        "member": { "name": "皮友甲" },
+                        "imgs": [{
+                            "id": 2540171207u64,
+                            "video": 0,
+                            "urls": {
+                                "origin": {
+                                    "urls": ["https://file.ippzone.com/img/view/id/2540171207/original"]
+                                }
+                            }
+                        }],
+                        "videos": {}
+                    },
+                    {
+                        "c_type": 1,
+                        "id": 905987639843u64,
+                        "content": "原版 PostDataBean 视频收藏",
+                        "member": { "name": "皮友乙" },
+                        "imgs": [{ "id": 2540185755u64, "video": 2 }],
+                        "videos": {
+                            "2540185755": {
+                                "url": "https://video03.szsttkj.com/video/favorite-native.mp4",
+                                "urlsrc": "https://video03.szsttkj.com/video/favorite-native.mp4"
+                            }
+                        }
+                    }
+                ],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let posts = super::parse_favorites_response(&data).unwrap();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].id, "905987639842");
+        assert_eq!(posts[0].media[0].kind, MediaKind::Image);
+        assert!(posts[0].media[0].url.contains("/img/view/id/2540171207/"));
+        assert_eq!(posts[1].id, "905987639843");
+        assert_eq!(posts[1].media[0].kind, MediaKind::Video);
+        assert!(posts[1].media[0].url.ends_with("favorite-native.mp4"));
+    }
+
+    #[test]
+    fn rejects_non_post_wrappers_in_native_favorites_list() {
+        let data = json!({
+            "ret": 1,
+            "data": {
+                "list": [{
+                    "id": 123,
+                    "imgs": [{ "id": 456, "url": "https://file.ippzone.com/images/a.jpg" }]
+                }],
+                "more": 0
+            }
+        });
+        let error = super::parse_favorites_response(&data).unwrap_err();
+        assert!(error.contains("c_type"));
     }
 
     #[test]
