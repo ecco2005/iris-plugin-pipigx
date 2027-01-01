@@ -467,10 +467,11 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
     // The current Android API represents "videos" as an object keyed by media ID,
     // not necessarily as an array. Accept both shapes or video-only favorites are
     // silently discarded before the normal media parser sees them.
-    let has_media_fields = object.get("imgs").is_some_and(Value::is_array)
-        || object.get("videos").is_some_and(|videos| {
-            videos.is_array() || videos.is_object()
-        });
+    let has_image_fields = ["imgs", "images", "image_list"]
+        .iter()
+        .any(|key| object.get(*key).is_some_and(|value| value.is_array() || value.is_object()));
+    let has_media_fields = has_image_fields
+        || object.get("videos").is_some_and(|videos| videos.is_array() || videos.is_object());
     let has_identity = ["id", "_id", "pid", "post_id"]
         .iter()
         .any(|key| object.contains_key(*key));
@@ -511,7 +512,7 @@ pub fn parse_flat_sub_reviews_response(raw: &Value) -> Result<ParsedCommentPage,
     parse_comment_page(raw, "next_cb")
 }
 
-fn push_comment_video(media: &mut Vec<MediaItem>, media_id: &str, video: &Value) {
+fn push_video_payload(media: &mut Vec<MediaItem>, media_id: &str, video: &Value) {
     if media_id.is_empty()
         || !media_id.bytes().all(|byte| byte.is_ascii_digit())
         || media.iter().any(|item| item.id == media_id)
@@ -541,16 +542,16 @@ fn push_comment_video(media: &mut Vec<MediaItem>, media_id: &str, video: &Value)
     });
 }
 
-fn append_comment_video_payloads(videos: Option<&Value>, media: &mut Vec<MediaItem>) {
+fn append_video_payloads(videos: Option<&Value>, media: &mut Vec<MediaItem>) {
     let Some(videos) = videos else { return };
     if let Some(video_map) = videos.as_object() {
         for (media_id, video) in video_map {
-            push_comment_video(media, media_id, video);
+            push_video_payload(media, media_id, video);
         }
     } else if let Some(video_list) = videos.as_array() {
         for video in video_list {
             let media_id = video.get("id").map(value_as_id).unwrap_or_default();
-            push_comment_video(media, &media_id, video);
+            push_video_payload(media, &media_id, video);
         }
     }
 }
@@ -586,7 +587,7 @@ fn append_comment_media_bucket(
 
             if is_video {
                 if let Some(video) = video_for_id(videos, &media_id) {
-                    push_comment_video(media, &media_id, video);
+                    push_video_payload(media, &media_id, video);
                 }
             } else if let Some(url) = image_url(image, &media_id)
                 .and_then(|value| normalize_feed_media_url(&value).ok())
@@ -603,7 +604,7 @@ fn append_comment_media_bucket(
 
     // The video maps also contain standalone video records that do not have
     // a matching placeholder in the image array; retain those after the images.
-    append_comment_video_payloads(videos, media);
+    append_video_payloads(videos, media);
 }
 
 fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPage, String> {
@@ -757,16 +758,37 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 512, true))
             .filter(|value| !value.is_empty());
-        let imgs = item.get("imgs").and_then(Value::as_array);
+        let images = item
+            .get("imgs")
+            .or_else(|| item.get("images"))
+            .or_else(|| item.get("image_list"));
         let videos = item.get("videos");
         let mut media = Vec::new();
+        let mut image_items: Vec<(Option<&str>, &Value)> = Vec::new();
+        match images {
+            Some(Value::Array(items)) => {
+                image_items.extend(items.iter().map(|image| (None, image)));
+            }
+            Some(Value::Object(items)) => {
+                if ["id", "media_id", "image_id", "url", "urlsrc", "video", "type"]
+                    .iter()
+                    .any(|key| items.contains_key(*key))
+                {
+                    image_items.push((None, images.unwrap()));
+                } else {
+                    image_items.extend(items.iter().map(|(id, image)| (Some(id.as_str()), image)));
+                }
+            }
+            _ => {}
+        }
 
-        if let Some(imgs) = imgs {
-            for img in imgs {
+        for (id_hint, img) in image_items {
                 let media_id = img
                     .get("id")
                     .or_else(|| img.get("media_id"))
+                    .or_else(|| img.get("image_id"))
                     .map(value_as_id)
+                    .or_else(|| id_hint.map(str::to_owned))
                     .unwrap_or_default();
                 if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
                     continue;
@@ -823,40 +845,9 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
             }
         }
 
-        // Some personal-list responses omit "imgs" entirely and return
-        // video metadata only in the "videos" object keyed by media ID.
-        // The normal post parser must still expose those clips as playable items.
-        if media.is_empty() {
-            if let Some(video_map) = videos.and_then(Value::as_object) {
-                for (media_id, video) in video_map {
-                    if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
-                        continue;
-                    }
-                    let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
-                        .iter()
-                        .find_map(|key| video.get(*key).and_then(Value::as_str))
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str)
-                        })
-                        .and_then(|raw| normalize_feed_media_url(raw).ok());
-                    let Some(url) = url else { continue };
-                    let cover = video
-                        .get("cover_urls")
-                        .and_then(Value::as_array)
-                        .and_then(|items| items.first())
-                        .and_then(Value::as_str)
-                        .and_then(|raw| normalize_feed_media_url(raw).ok())
-                        .or_else(|| cover_url(media_id));
-                    media.push(MediaItem {
-                        kind: MediaKind::Video,
-                        id: media_id.clone(),
-                        url,
-                        cover,
-                    });
-                }
-            }
-        }
+        // Favorites may mix images with videos, or encode videos as a map
+        // or array. Append every video not already represented by a placeholder.
+        append_video_payloads(videos, &mut media);
 
         if !media.is_empty() {
             let title = if text.is_empty() {
