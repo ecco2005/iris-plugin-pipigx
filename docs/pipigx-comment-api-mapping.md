@@ -40,6 +40,8 @@ The APK's concrete `z7.c.i` request builder (called by `z7.c.h`) now confirms th
 
 The sort/context string is written under the third-party constant `com.hihonor.adsdk.adsconversiontools.report.c.a.E1`; its literal key is still unresolved. The builder also calls `d1.a.i(json, obj)` to merge shared context fields. The exact behavior of that helper is being inspected separately. Do not guess either unresolved portion.
 
+A matching Rust helper, `reviews_v2_fields`, has now been added with tests for the confirmed fields and cursor precedence. It deliberately leaves the obfuscated sort/context key optional and does not fabricate the `d1.a.i` context fields. This helper is a parameter-mapping unit only; the authenticated comment browse handler is still not connected.
+
 ## Flat reply call chain
 
 `PostDetailViewModel.g0(postId, comment, cursor)` calls the comment repository method `l7.a.c(postId, comment.commentId, cursor)`, which is declared against `/review/flat_sub_reviews`. This endpoint returns `PostReviewListJson`, so the reply cursor is `next_cb`, not `offset`.
