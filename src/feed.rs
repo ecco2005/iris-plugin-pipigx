@@ -18,7 +18,6 @@ pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
 pub const PERSONAL_FILTER_ID: &str = "pipi_personal";
-pub const ACTIONS_FILTER_ID: &str = "pipi_actions";
 pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
 
 pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
@@ -698,6 +697,10 @@ pub fn build_feed_page(
                             value: (*value).to_owned(),
                             label: (*value).to_owned(),
                         })
+                        .chain(std::iter::once(SelectOption {
+                            value: REFRESH_ACTION_ID.to_owned(),
+                            label: "刷新列表".to_owned(),
+                        }))
                         .collect(),
                     selected: Some(tab.to_owned()),
                     required: true,
@@ -710,16 +713,7 @@ pub fn build_feed_page(
                         SelectOption { value: "favorites".to_owned(), label: "收藏".to_owned() },
                         SelectOption { value: "history".to_owned(), label: "浏览历史".to_owned() },
                         SelectOption { value: "mark_eye".to_owned(), label: "插眼".to_owned() },
-                    ],
-                    selected: None,
-                    required: true,
-                },
-                SourceFilter {
-                    id: ACTIONS_FILTER_ID.to_owned(),
-                    label: "操作".to_owned(),
-                    options: vec![
                         SelectOption { value: ACCOUNT_ACTION_ID.to_owned(), label: "登录 / 切换账号".to_owned() },
-                        SelectOption { value: REFRESH_ACTION_ID.to_owned(), label: "刷新列表".to_owned() },
                     ],
                     selected: None,
                     required: true,
@@ -1036,7 +1030,7 @@ mod tests {
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
-        assert_eq!(page.filters.len(), 3);
+        assert_eq!(page.filters.len(), 2);
         assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
         assert_eq!(
             page.filters[0]
@@ -1044,7 +1038,7 @@ mod tests {
                 .iter()
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
-            ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"]
+            ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单", "刷新列表"]
         );
         assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
         assert!(page.filters[0].required);
@@ -1056,18 +1050,21 @@ mod tests {
                 .iter()
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
-            ["点赞", "收藏", "浏览历史", "插眼"]
+            ["点赞", "收藏", "浏览历史", "插眼", "登录 / 切换账号"]
         );
         assert!(page.filters[1].required);
         assert_eq!(page.filters[1].selected, None);
-        assert_eq!(page.filters[2].id, super::ACTIONS_FILTER_ID);
-        assert_eq!(page.filters[2].label, "操作");
         assert_eq!(
-            page.filters[2].options.iter().map(|option| option.value.as_str()).collect::<Vec<_>>(),
-            [ACCOUNT_ACTION_ID, REFRESH_ACTION_ID]
+            page.filters[0].options.last().map(|option| option.value.as_str()),
+            Some(REFRESH_ACTION_ID)
         );
-        assert_eq!(page.filters[2].options[1].label, "刷新列表");
-        assert!(page.filters[2].required);
+        assert_eq!(page.filters[0].options.last().map(|option| option.label.as_str()), Some("刷新列表"));
+        assert_eq!(
+            page.filters[1].options.last().map(|option| option.value.as_str()),
+            Some(ACCOUNT_ACTION_ID)
+        );
+        assert_eq!(page.filters[1].options.last().map(|option| option.label.as_str()), Some("登录 / 切换账号"));
+        assert!(page.filters.iter().all(|filter| filter.required));
         assert_eq!(page.entries[0].actions.len(), 3);
         assert_eq!(page.entries[0].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "复制视频直链");
@@ -1113,9 +1110,10 @@ mod tests {
 
         assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
         assert!(page.entries.is_empty());
-        assert_eq!(page.filters.len(), 3);
+        assert_eq!(page.filters.len(), 2);
+        assert_eq!(page.filters[0].label, "分类");
         assert_eq!(page.filters[1].label, "我的");
-        assert_eq!(page.filters[2].label, "操作");
+        assert!(page.filters.iter().all(|filter| filter.label != "操作"));
         assert_eq!(page.breadcrumbs.len(), 1);
         assert_eq!(page.breadcrumbs[0].folder_id, None);
     }
