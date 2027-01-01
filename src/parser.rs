@@ -1159,7 +1159,7 @@ mod tests {
                         }
                     },
                     "videos": [{
-                        "id": "2540185760",
+                        "video_id": "2540185760",
                         "urlsrc": "https://video03.szsttkj.com/video/favorite-array.mp4"
                     }]
                 }],
@@ -1185,7 +1185,7 @@ mod tests {
                     "id": "905987639845",
                     "content": "只有数组视频的收藏",
                     "videos": [{
-                        "id": "2540185761",
+                        "media_id": "2540185761",
                         "url": "https://video03.szsttkj.com/video/favorite-array-only.mp4"
                     }]
                 }],
