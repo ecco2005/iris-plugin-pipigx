@@ -3409,14 +3409,17 @@ mod tests {
         assert!(matches!(
             &commands[0],
             HostCommand::ProvideSourcePage { page, .. }
-                if page.entries.len() == 3
+                if page.entries.len() == 2
                     && page.entries[0].kind == SourceEntryKind::Video
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::COMMENTS_ACTION_ID
                             && action.label == "评论：这条评论值得一看"
                             && action.icon.as_deref() == Some("message-circle"))
                     && page.entries[1].kind == SourceEntryKind::Photo
-                    && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.entries[1].actions.iter().any(|action|
+                        action.id == feed::COPY_IMAGE_ACTION_ID && action.label == "复制图片")
+                    && page.entries[1].actions.iter().any(|action| action.id == feed::SHARE_POST_ACTION_ID)
+                    && page.entries[1].actions.iter().any(|action| action.id == feed::COMMENTS_ACTION_ID)
                     && page.filters.len() == 2
                     && page.filters[0].label == "分类"
                     && page.filters[0].options.last().is_some_and(|option|
@@ -3434,12 +3437,14 @@ mod tests {
             iris_base::bounded_json::decode_exact(&bytes, 64 * 1024).unwrap();
         assert!(matches!(decoded, Reply::Ok { ok }
             if matches!(ok.as_slice(), [HostCommand::ProvideSourcePage { page, .. }]
-                if page.entries.len() == 3
+                if page.entries.len() == 2
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::COMMENTS_ACTION_ID
                             && action.label == "评论：这条评论值得一看")
                     && page.entries[1].kind == SourceEntryKind::Photo
-                    && page.entries[2].id == format!("{}124", feed::COMMENTS_FOLDER_PREFIX)
+                    && page.entries[1].actions.iter().any(|action| action.id == feed::COPY_IMAGE_ACTION_ID)
+                    && page.entries[1].actions.iter().any(|action| action.id == feed::SHARE_POST_ACTION_ID)
+                    && page.entries[1].actions.iter().any(|action| action.id == feed::COMMENTS_ACTION_ID)
                     && page.filters.len() == 2
                     && page.filters[0].label == "分类"
                     && page.filters[0].options.last().is_some_and(|option|
@@ -3506,7 +3511,7 @@ mod tests {
             restored.as_slice(),
             [HostCommand::ProvideSourcePage { page, .. }]
                 if page.entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
-                    == ["feed:123:9001:0", "feed:124:9002:0", "comments:124"]
+                    == ["feed:123:9001:0", "feed:124:9002:0"]
         ));
 
         let share_video = HostEvent::SourceEntryAction {
@@ -3523,6 +3528,39 @@ mod tests {
                 if text == "https://video03.szsttkj.com/video/test.mp4"
         ));
 
+        let copy_image = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:124:9002:0".to_owned(),
+            action_id: feed::COPY_IMAGE_ACTION_ID.to_owned(),
+        };
+        let copy_image_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, copy_image),
+        );
+        assert!(matches!(
+            copy_image_commands.first(),
+            Some(HostCommand::CopyToClipboard { text })
+                if text == "http://file.ippzone.com/img/view/id/9002.jpg"
+        ));
+
+        let open_image_comments = HostEvent::SourceEntryAction {
+            source_id: feed::SOURCE_ID.to_owned(),
+            folder_id: None,
+            entry_id: "feed:124:9002:0".to_owned(),
+            action_id: feed::COMMENTS_ACTION_ID.to_owned(),
+        };
+        let image_comments_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, open_image_comments),
+        );
+        assert!(matches!(
+            image_comments_commands.as_slice(),
+            [HostCommand::OpenSourceFolder { source_id, folder_id: Some(folder) }]
+                if source_id == feed::SOURCE_ID && folder == "comments:124"
+        ));
         let open_comments = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
             folder_id: None,
