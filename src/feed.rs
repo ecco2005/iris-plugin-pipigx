@@ -32,6 +32,7 @@ pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
     }
 }
 pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
+pub const COPY_IMAGE_ACTION_ID: &str = "copy_image_url";
 pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
 pub const COMMENTS_ACTION_ID: &str = "open_post_comments";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
@@ -605,8 +606,8 @@ pub fn build_feed_page(
                 badge: Some(label.to_owned()),
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
-                actions: if media.kind == MediaKind::Video {
-                    vec![
+                actions: match media.kind {
+                    MediaKind::Video => vec![
                         EntryActionSpec {
                             id: SHARE_VIDEO_ACTION_ID.to_owned(),
                             label: "复制视频直链".to_owned(),
@@ -622,9 +623,24 @@ pub fn build_feed_page(
                             label: "评论".to_owned(),
                             icon: Some("message-circle".to_owned()),
                         },
-                    ]
-                } else {
-                    Vec::new()
+                    ],
+                    MediaKind::Image => vec![
+                        EntryActionSpec {
+                            id: COPY_IMAGE_ACTION_ID.to_owned(),
+                            label: "复制图片".to_owned(),
+                            icon: Some("image".to_owned()),
+                        },
+                        EntryActionSpec {
+                            id: SHARE_POST_ACTION_ID.to_owned(),
+                            label: "复制原帖链接".to_owned(),
+                            icon: Some("link".to_owned()),
+                        },
+                        EntryActionSpec {
+                            id: COMMENTS_ACTION_ID.to_owned(),
+                            label: "评论".to_owned(),
+                            icon: Some("message-circle".to_owned()),
+                        },
+                    ],
                 },
                 playable_folder: false,
             });
@@ -645,32 +661,7 @@ pub fn build_feed_page(
             ));
         }
 
-        // Video posts now expose one compact comment action on the video row.
-        // Keep the folder fallback for image-only posts where no video row exists.
-        if !post.media.iter().any(|media| media.kind == MediaKind::Video) {
-            entries.push(SourceEntry {
-            playback_id: None,
-            details: None,
-            id: format!("{COMMENTS_FOLDER_PREFIX}{}", post.id),
-            name: format!("💬 查看评论 · {}", post.id),
-            kind: SourceEntryKind::Folder,
-            size: None,
-            modified_secs: None,
-            duration: None,
-            subtitle: author.clone(),
-            variants: Vec::new(),
-            thumbnail: None,
-            badge: Some("评论".to_owned()),
-            description: Some(if post_text.is_empty() {
-                "打开这条帖子的评论区，查看评论文字以及评论里的图片和视频。".to_owned()
-            } else {
-                crate::parser::sanitize_source_text(&format!("原帖：{post_text}"), 512, false)
-            }),
-            watched_ratio: None,
-            actions: Vec::new(),
-                playable_folder: false,
-            });
-        }
+
     }
 
     let page = SourcePage {
@@ -1079,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn image_only_posts_keep_the_comment_folder_fallback() {
+    fn image_only_posts_have_inline_copy_and_comment_actions() {
         let post = ParsedPost {
             id: "456".to_owned(),
             title: "图集帖子".to_owned(),
@@ -1093,9 +1084,13 @@ mod tests {
             }],
         };
         let (page, _) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
-        assert_eq!(page.entries.len(), 2);
-        assert_eq!(page.entries[1].id, "comments:456");
-        assert_eq!(page.entries[1].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[0].actions.len(), 3);
+        assert_eq!(page.entries[0].actions[0].id, super::COPY_IMAGE_ACTION_ID);
+        assert_eq!(page.entries[0].actions[0].label, "复制图片");
+        assert_eq!(page.entries[0].actions[1].id, super::SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
     }
 
     #[test]
