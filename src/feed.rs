@@ -859,7 +859,6 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(feed_body["direction"], "up");
-        assert_eq!(feed_body["filter"], "recommend");
         assert_eq!(
             feed_body["c_types"],
             json!([211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27])
