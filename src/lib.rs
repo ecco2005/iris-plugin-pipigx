@@ -1,6 +1,7 @@
 //! Pipi Gaoxiao share-link resolver and minimal media browser for Iris.
 mod auth;
 mod crypto;
+mod comments;
 mod feed;
 mod parser;
 
