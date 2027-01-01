@@ -347,6 +347,34 @@ impl Plugin {
                                     )]);
                                 }
                             }
+                            if folder_id.is_none() {
+                                match filters.get(feed::PERSONAL_FILTER_ID).map(String::as_str) {
+                                    Some("likes") => {
+                                        return Ok(vec![HostCommand::ProvideSourcePage {
+                                            request_id,
+                                            page: Box::new(feed::build_liked_categories_page()),
+                                        }]);
+                                    }
+                                    Some("favorites") => {
+                                        return Self::begin_personal_list(
+                                            host, state, request_id, ActivityKind::Favorites,
+                                            feed::FAVORITES_FOLDER_ID.to_owned(), "我的收藏",
+                                            page.as_deref(),
+                                        );
+                                    }
+                                    Some("history") => {
+                                        return Self::begin_history_browse(host, state, request_id);
+                                    }
+                                    Some("mark_eye") => {
+                                        return Self::begin_personal_list(
+                                            host, state, request_id, ActivityKind::MarkEye,
+                                            feed::MARK_EYE_FOLDER_ID.to_owned(), "插眼",
+                                            page.as_deref(),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
                             let selected_tab = feed::normalize_feed_tab(
                                 filters
                                     .get(feed::FEED_TAB_FILTER_ID)
