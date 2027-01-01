@@ -17,7 +17,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --retry-delay 4 \
+          curl --fail --location --retry 3 --retry-delay 4 --connect-timeout 20 --max-time 180 \
             'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
             --output /tmp/pipigx.apk
           echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
@@ -184,5 +184,18 @@ jobs:
             echo "=== $file ==="
             nl -ba "$file" | sed -n '1,470p' | grep -E '(^[[:space:]]*[0-9]+[[:space:]]+(public |@SerializedName|@Expose|private |protected )|commentId|postId|nextCB|commentList|reviewContent|serverImages|secondLevelCommentId|parentCommentId|replyReviews|childReviews|offset|remain|more)'
           done
+      - name: Print first-level comment request builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== z7/c.java FIRST-LEVEL REVIEWSV2 REQUEST BUILDER ==='
+          if [ -f /tmp/pipigx-src/sources/z7/c.java ]; then
+            nl -ba /tmp/pipigx-src/sources/z7/c.java | sed -n '1,320p'
+          else
+            echo 'z7/c.java not found; locating PostDetailService callers:'
+            grep -RIlE 'PostDetailService|postReviewList' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,120p'
+          fi
+          echo '=== API SERVICE IMPLEMENTATION REFERENCES ==='
+          grep -RInE 'postReviewList\(|reviewsV2|new PostDetailService|PostDetailService' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,240p' || true
       - name: Complete focused source inspection
         run: echo "Focused APK inspection completed"
