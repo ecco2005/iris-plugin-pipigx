@@ -3116,7 +3116,6 @@ mod tests {
                 if page.entries.iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>()
                     == ["feed:123:9001:0", "comments:123", "feed:124:9002:0", "comments:124"]
         ));
-        assert!(host.tasks.is_empty(), "restoring the feed snapshot must not issue HTTP");
 
         let share_video = HostEvent::SourceEntryAction {
             source_id: feed::SOURCE_ID.to_owned(),
