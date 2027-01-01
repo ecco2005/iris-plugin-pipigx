@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use iris_plugin_sdk::{
-    api::v2::source::{BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourcePage},
-    api::{RemoteResource, SourceEntryKind},
+    api::v2::source::{
+        BreadcrumbItem, EntryActionSpec, MediaDetails, SourceEntry, SourceFilter, SourcePage,
+    },
+    api::{RemoteResource, SelectOption, SourceEntryKind},
     client::Host,
     serde_json::{Value, json},
 };
@@ -14,6 +16,22 @@ use crate::parser::{MediaKind, ParsedPost};
 
 pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
+pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
+pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
+
+pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("关注") => "关注",
+        Some("图文") => "图文",
+        Some("视频") => "视频",
+        Some("直播") => "直播",
+        Some("皮友拍") => "皮友拍",
+        Some("播单") => "播单",
+        _ => "推荐",
+    }
+}
+pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
+pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
@@ -22,8 +40,8 @@ pub const LIKED_POSTS_FOLDER_ID: &str = "__pipigx_my_liked_posts__";
 pub const LIKED_REVIEWS_FOLDER_ID: &str = "__pipigx_my_liked_reviews__";
 pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
 pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
+pub const COMMENTS_FOLDER_PREFIX: &str = "comments:";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
-pub const FAVORITE_ITEM_PREFIX: &str = "__pipigx_favorite_item__:";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
 pub const H_UA: &str =
@@ -56,143 +74,6 @@ pub struct FeedMedia {
     pub author: Option<String>,
     pub kind: MediaKind,
     pub referer: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FavoriteFolder {
-    pub id: String,
-    pub name: String,
-    pub post_count: u64,
-}
-
-/// Parse the official /favor/list response. The Android client stores
-/// favorites in user-created folders, so the folder ID is required before
-/// requesting the posts inside it.
-pub fn parse_favorite_folders_response(
-    raw: &Value,
-) -> Result<(Vec<FavoriteFolder>, bool, u64), String> {
-    let list = raw
-        .pointer("/data/list")
-        .and_then(Value::as_array)
-        .or_else(|| raw.get("list").and_then(Value::as_array))
-        .ok_or_else(|| {
-            raw.get("msg")
-                .or_else(|| raw.pointer("/data/msg"))
-                .and_then(Value::as_str)
-                .filter(|message| !message.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| "收藏夹接口没有返回收藏夹列表".to_owned())
-        })?;
-
-    let mut folders = Vec::new();
-    let mut seen = BTreeSet::new();
-    for item in list {
-        let id = item
-            .get("id")
-            .or_else(|| item.get("fid"))
-            .or_else(|| item.get("folder_id"))
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| value.to_string())
-            })
-            .unwrap_or_default();
-        if id.is_empty()
-            || !id.bytes().all(|byte| byte.is_ascii_digit())
-            || !seen.insert(id.clone())
-        {
-            continue;
-        }
-        let name = item
-            .get("name")
-            .or_else(|| item.get("title"))
-            .and_then(Value::as_str)
-            .map(|value| crate::parser::sanitize_source_text(value, 160, true))
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| format!("收藏夹 {id}"));
-        let post_count = item
-            .get("post_count")
-            .or_else(|| item.get("count"))
-            .and_then(|value| {
-                value
-                    .as_u64()
-                    .or_else(|| value.as_str()?.parse::<u64>().ok())
-            })
-            .unwrap_or(0);
-        folders.push(FavoriteFolder {
-            id,
-            name,
-            post_count,
-        });
-    }
-
-    let response_value = |key: &str| {
-        raw.get(key)
-            .or_else(|| raw.pointer(&format!("/data/{key}")))
-    };
-    let more = response_value("more").is_some_and(|value| {
-        value.as_bool() == Some(true)
-            || value.as_i64().is_some_and(|number| number > 0)
-            || value
-                .as_str()
-                .is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
-    });
-    let timestamp = response_value("t")
-        .and_then(|value| {
-            value
-                .as_u64()
-                .or_else(|| value.as_str().and_then(|raw| raw.parse::<u64>().ok()))
-        })
-        .unwrap_or(0);
-
-    Ok((folders, more, timestamp))
-}
-
-/// Show the real favorite folders returned by /favor/list. Each folder is
-/// opened separately and its numeric ID is passed to /favor/posts.
-pub fn build_favorite_folders_page(
-    folders: Vec<FavoriteFolder>,
-    next_cursor: Option<String>,
-) -> SourcePage {
-    let entries = folders
-        .into_iter()
-        .map(|folder| SourceEntry {
-            playback_id: None,
-            details: None,
-            id: format!("{FAVORITE_ITEM_PREFIX}{}", folder.id),
-            name: folder.name,
-            kind: SourceEntryKind::Folder,
-            size: None,
-            modified_secs: None,
-            duration: None,
-            subtitle: Some(format!("{} 条收藏内容", folder.post_count)),
-            variants: Vec::new(),
-            thumbnail: None,
-            badge: Some("收藏夹".to_owned()),
-            description: Some("进入这个收藏夹，查看其中的视频和图片。".to_owned()),
-            watched_ratio: None,
-            actions: Vec::new(),
-            playable_folder: false,
-        })
-        .collect();
-    SourcePage {
-        siblings: Vec::new(),
-        revision: None,
-        source_id: SOURCE_ID.to_owned(),
-        folder_id: Some(FAVORITES_FOLDER_ID.to_owned()),
-        parent_id: None,
-        title: "我的收藏夹".to_owned(),
-        entries,
-        next_page: next_cursor,
-        authenticated: true,
-        auth_hint: None,
-        filters: Vec::new(),
-        breadcrumbs: vec![BreadcrumbItem {
-            folder_id: None,
-            label: "皮皮搞笑 · 推荐".to_owned(),
-        }],
-    }
 }
 
 /// Build an authenticated request body using the same device/account metadata
@@ -561,12 +442,13 @@ pub fn recommend_request_body(
     guest: &GuestIdentity,
     session_id: &str,
     direction: &str,
+    tab: &str,
     timestamp: u64,
 ) -> String {
     json!({
         "filter": "all",
         "auto": 0,
-        "tab": "推荐",
+        "tab": tab,
         "direction": direction,
         "c_types": [211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27],
         "audio": 1,
@@ -624,6 +506,7 @@ pub fn build_feed_page(
     next_cursor: String,
     folder_id: Option<String>,
     account_logged_in: bool,
+    tab: &str,
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     // Keep account management beside refresh on the first row. Iris renders
     // SourceEntry actions as row-level hover buttons; a separate synthetic folder
@@ -688,8 +571,8 @@ pub fn build_feed_page(
             personal_folder_entry(
                 FAVORITES_FOLDER_ID,
                 "我的收藏",
-                "你收藏的收藏夹",
-                "先读取账号收藏夹列表，再进入某个收藏夹查看帖子中的视频和图片。",
+                "你收藏过的帖子",
+                "读取皮皮搞笑账号收藏过的视频和图片。",
             ),
             personal_folder_entry(
                 HISTORY_FOLDER_ID,
@@ -764,7 +647,22 @@ pub fn build_feed_page(
                 badge: Some(label.to_owned()),
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
-                actions: Vec::new(),
+                actions: if media.kind == MediaKind::Video {
+                    vec![
+                        EntryActionSpec {
+                            id: SHARE_VIDEO_ACTION_ID.to_owned(),
+                            label: "复制视频直链".to_owned(),
+                            icon: Some("share".to_owned()),
+                        },
+                        EntryActionSpec {
+                            id: SHARE_POST_ACTION_ID.to_owned(),
+                            label: "复制原帖链接".to_owned(),
+                            icon: Some("link".to_owned()),
+                        },
+                    ]
+                } else {
+                    Vec::new()
+                },
                 playable_folder: false,
             });
             cached.push((
@@ -783,6 +681,33 @@ pub fn build_feed_page(
                 },
             ));
         }
+
+        // Keep the original post's discussion separately expandable from its media rows.
+        entries.push(SourceEntry {
+            playback_id: None,
+            details: None,
+            id: format!("{COMMENTS_FOLDER_PREFIX}{}", post.id),
+            name: format!("💬 查看评论 · {}", post.id),
+            kind: SourceEntryKind::Folder,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle: author.clone(),
+            variants: Vec::new(),
+            thumbnail: None,
+            badge: Some("评论".to_owned()),
+            description: Some(if post_text.is_empty() {
+                "打开这条帖子的评论区，查看评论文字以及评论里的图片和视频。".to_owned()
+            } else {
+                format!(
+                    "原帖：{}",
+                    crate::parser::sanitize_source_text(&post_text, 700, true)
+                )
+            }),
+            watched_ratio: None,
+            actions: Vec::new(),
+            playable_folder: false,
+        });
     }
 
     let page = SourcePage {
@@ -791,14 +716,30 @@ pub fn build_feed_page(
         source_id: SOURCE_ID.to_owned(),
         folder_id: folder_id.clone(),
         parent_id: None,
-        title: "皮皮搞笑 · 推荐".to_owned(),
+        title: format!("皮皮搞笑 · {tab}"),
         entries,
         // Pipi's recommendation endpoint advances using direction=down while
         // keeping the same session_id for the entire feed session.
         next_page: Some(next_cursor),
         authenticated: true,
         auth_hint: None,
-        filters: Vec::new(),
+        filters: if folder_id.is_none() || folder_id.as_deref() == Some(REFRESH_FOLDER_ID) {
+            vec![SourceFilter {
+                id: FEED_TAB_FILTER_ID.to_owned(),
+                label: "分类".to_owned(),
+                options: FEED_TABS
+                    .iter()
+                    .map(|value| SelectOption {
+                        value: (*value).to_owned(),
+                        label: (*value).to_owned(),
+                    })
+                    .collect(),
+                selected: Some(tab.to_owned()),
+                required: true,
+            }]
+        } else {
+            Vec::new()
+        },
         breadcrumbs: folder_id
             .as_ref()
             .map(|_| {
@@ -879,6 +820,7 @@ pub fn build_personal_page(
         next_cursor.clone().unwrap_or_default(),
         Some(folder_id),
         true,
+        "推荐",
     );
     page.entries.retain(|entry| entry.id != REFRESH_FOLDER_ID);
     page.title = title.to_owned();
@@ -899,58 +841,6 @@ mod tests {
         api::SourceEntryKind,
         serde_json::{self, json},
     };
-
-    #[test]
-    fn parses_official_favorite_folders_and_preserves_folder_ids() {
-        let response = json!({
-            "ret": 1,
-            "data": {
-                "list": [
-                    {"id": 27, "name": "搞笑收藏", "post_count": 12},
-                    {"id": "28", "name": "音乐", "post_count": "3"},
-                    {"id": "bad", "name": "无效收藏夹", "post_count": 1}
-                ],
-                "more": 1,
-                "t": 987654
-            }
-        });
-        let (folders, more, timestamp) = super::parse_favorite_folders_response(&response).unwrap();
-        assert_eq!(folders.len(), 2);
-        assert_eq!(folders[0].id, "27");
-        assert_eq!(folders[0].name, "搞笑收藏");
-        assert_eq!(folders[0].post_count, 12);
-        assert_eq!(folders[1].id, "28");
-        assert_eq!(folders[1].post_count, 3);
-        assert!(more);
-        assert_eq!(timestamp, 987654);
-
-        let page = super::build_favorite_folders_page(
-            folders,
-            Some(r#"{"kind":"favorite_folders","t":987654}"#.to_owned()),
-        );
-        assert_eq!(page.title, "我的收藏夹");
-        assert_eq!(page.folder_id.as_deref(), Some(super::FAVORITES_FOLDER_ID));
-        assert_eq!(page.entries.len(), 2);
-        assert_eq!(
-            page.entries[0].id,
-            format!("{}27", super::FAVORITE_ITEM_PREFIX)
-        );
-        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
-        assert_eq!(
-            page.next_page.as_deref(),
-            Some(r#"{"kind":"favorite_folders","t":987654}"#)
-        );
-    }
-
-    #[test]
-    fn parses_an_empty_official_favorite_folder_list() {
-        let (folders, more, timestamp) =
-            super::parse_favorite_folders_response(&json!({"list": [], "more": 0, "t": 0}))
-                .unwrap();
-        assert!(folders.is_empty());
-        assert!(!more);
-        assert_eq!(timestamp, 0);
-    }
 
     #[test]
     fn timestamp_uses_the_iris_host_unix_clock() {
@@ -982,10 +872,12 @@ mod tests {
             &guest,
             "feed-session",
             "up",
+            "推荐",
             1_798_448_396_791,
         ))
         .unwrap();
         assert_eq!(feed_body["direction"], "up");
+        assert_eq!(feed_body["tab"], "推荐");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
@@ -1102,9 +994,10 @@ mod tests {
                 },
             ],
         };
-        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, media) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
-        assert_eq!(page.entries.len(), 7);
+        assert_eq!(page.entries.len(), 8);
         assert_eq!(page.entries[0].id, REFRESH_FOLDER_ID);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
         assert_eq!(page.entries[0].name, "↻ 刷新推荐");
@@ -1123,12 +1016,32 @@ mod tests {
                 .contains("悬停本行")
         );
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
+        assert_eq!(page.filters.len(), 1);
+        assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
+        assert_eq!(
+            page.filters[0]
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect::<Vec<_>>(),
+            ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"]
+        );
+        assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
         assert_eq!(page.entries[1].id, LIKED_FOLDER_ID);
         assert_eq!(page.entries[2].id, FAVORITES_FOLDER_ID);
         assert_eq!(page.entries[3].id, HISTORY_FOLDER_ID);
         assert_eq!(page.entries[4].id, MARK_EYE_FOLDER_ID);
         assert_eq!(page.entries[5].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[5].actions.len(), 2);
+        assert_eq!(page.entries[5].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
+        assert_eq!(page.entries[5].actions[0].label, "复制视频直链");
+        assert_eq!(page.entries[5].actions[1].id, super::SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[5].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[6].kind, SourceEntryKind::Photo);
+        assert!(page.entries[6].actions.is_empty());
+        assert_eq!(page.entries[7].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[7].id, "comments:123");
+        assert_eq!(page.entries[7].name, "💬 查看评论 · 123");
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
@@ -1140,6 +1053,7 @@ mod tests {
             "down:3".to_owned(),
             Some(REFRESH_FOLDER_ID.to_owned()),
             false,
+            "推荐",
         );
 
         assert_eq!(page.folder_id.as_deref(), Some(REFRESH_FOLDER_ID));
@@ -1151,6 +1065,15 @@ mod tests {
         assert_eq!(page.entries[0].actions[1].id, ACCOUNT_ACTION_ID);
         assert_eq!(page.breadcrumbs.len(), 1);
         assert_eq!(page.breadcrumbs[0].folder_id, None);
+    }
+
+    #[test]
+    fn feed_tab_normalization_defaults_to_recommend_and_rejects_unknown_values() {
+        assert_eq!(super::normalize_feed_tab(None), "推荐");
+        for tab in ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"] {
+            assert_eq!(super::normalize_feed_tab(Some(tab)), tab);
+        }
+        assert_eq!(super::normalize_feed_tab(Some("unknown")), "推荐");
     }
 
     #[test]
@@ -1209,7 +1132,8 @@ mod tests {
                 cover: None,
             }],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, cached) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         let entry = page
             .entries
             .iter()
@@ -1248,7 +1172,8 @@ mod tests {
                 },
             ],
         };
-        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false);
+        let (page, cached) =
+            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(
             page.entries
                 .iter()
