@@ -363,19 +363,19 @@ async function main() {
     sidebar_open: true, sidebar_mode: 'browse' }, 'BrowseSidebarReopened');
   assert.deepEqual(sidebarReopen, []);
 
-  // Refresh is an explicit choice in the top 操作 filter.
+  // Refresh is the final option in 分类.
   const feedRequestsBeforeRefresh = submittedTasks.filter(x =>
     x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
   ).length;
   const refreshCommands = callEvent(windowEvent({
     event: 'source_browse', request_id: '123', source_id: 'recommend',
     folder_id: null, page: null, query: null,
-    filters: { pipi_actions: 'refresh_recommendations' },
-  }), 'RefreshFromTopMenu');
+    filters: { pipi_tab: 'refresh_recommendations' },
+  }), 'RefreshFromCategoryFilter');
   assert.equal(refreshCommands.length, 0);
   latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
-    'new recommendation request after explicit top-menu refresh',
+    'new recommendation request after 分类 → 刷新列表',
   );
   assert.equal(submittedTasks.filter(x =>
     x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
