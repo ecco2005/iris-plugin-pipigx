@@ -369,7 +369,6 @@ dependencies = [
  "httparse",
  "libc",
  "log",
- "memchr",
  "mio",
  "percent-encoding",
  "rustls",
@@ -383,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "iris-plugin-pipigx"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "aes",
  "base64",
