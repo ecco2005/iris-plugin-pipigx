@@ -1858,15 +1858,7 @@ mod tests {
                 .iter()
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "推荐",
-                "图文",
-                "视频",
-                "直播",
-                "皮友拍",
-                "播单",
-                "刷新列表"
-            ]
+            ["推荐", "图文", "视频", "直播", "播单", "刷新列表"]
         );
         assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
         assert!(page.filters[0].required);
