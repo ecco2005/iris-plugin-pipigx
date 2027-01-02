@@ -604,3 +604,35 @@ jobs:
           nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '1,380p'
           echo '=== PLAY CHANNEL URL TRANSFORM HELPER REFERENCES ==='
           grep -RInE 'play_channels|AuthPlayUriItem|\.playUri|z\.b\(' "$LIVE" --include='*.java' | sed -n '1,900p' || true
+
+      - name: Trace waterfall feed model, request builder, API and response DTO
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          FLOW="$APP/ui/recommend/flow"
+          echo '=== WATERFALL FLOW REQUEST MODEL ==='
+          nl -ba "$FLOW/n.java" | sed -n '1,360p'
+          echo '=== WATERFALL VIEWMODEL ==='
+          nl -ba "$FLOW/FlowFeedViewModel.java" | sed -n '1,280p'
+          echo '=== WATERFALL FRAGMENT ==='
+          nl -ba "$FLOW/FragmentRecommendFlow.java" | sed -n '130,430p'
+          echo '=== FLOW PACKAGE REQUEST / RESPONSE MODEL FILES ==='
+          for file in "$FLOW"/c.java "$FLOW"/DefaultFeedManager.java "$FLOW"/a.java "$FLOW"/b.java; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,320p'
+            fi
+          done
+          echo '=== n.java IMPORTS / SERVICE FIELD TYPE ==='
+          sed -n '1,75p' "$FLOW/n.java"
+          echo '=== API METHOD CANDIDATES FOR FLOW REQUEST ==='
+          grep -RInE 'Observable.*[[:space:]]s\(|Call<.*>[[:space:]]s\(|[[:space:]]s\(String.*Map|[[:space:]]s\(.*HashMap|/index/|/recommend/' "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+          echo '=== FLOW DTOS AND PAGINATION FIELD REFERENCES ==='
+          grep -RInE 'FeedFlow|FlowFeed|flow.*Json|Flow.*Json|next_cb|nextCB|offset|has_more|hasMore|nextPage|pageSize|load_more' "$APP/data" "$APP/json" "$FLOW" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+          echo '=== API ANNOTATIONS WITH FLOW-RELATED ROUTES ==='
+          grep -RInE '@[A-Za-z]+\("[^"]*(flow|recommend|index|feed)' "$APP/api" "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
