@@ -636,3 +636,32 @@ jobs:
           echo '=== API ANNOTATIONS WITH FLOW-RELATED ROUTES ==='
           grep -RInE '@[A-Za-z]+\("[^"]*(flow|recommend|index|feed)' "$APP/api" "$SRC" \
             --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+
+      - name: Trace HomeTabConfigJson source and dynamic NavigatorTag delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== DYNAMIC JSON DATASET CLASS ==='
+          nl -ba "$APP/ui/main/dynamic/a.java" | sed -n '1,520p'
+          echo '=== SOURCE FACTORY / LOADER CALLERS ==='
+          for file in "$APP/ui/main/dynamic/SourceService.java" "$APP/ui/main/dynamic/Source.java" "$APP/ui/main/dynamic/w.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              grep -nE 'new Source|SourceLoader|jsonDataSet|HomeTabConfigJson|homeTabConfig|SourceType|mBaseSource|sourceSupplier|load|download|parse|configMd5|\.t\(' "$file" | head -n 600
+            fi
+          done
+          echo '=== ALL HOME TAB CONFIG DATASET ACCESSORS AND MUTATORS ==='
+          grep -RInE 'getHomeTabConfigJson|setHomeTabConfigJson|HomeTabConfigJson|homeTabConfigJson|home_tab_config|homeTabConfig' "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | head -n 1800 || true
+          echo '=== DYNAMIC SOURCE DATASET CONSTRUCTOR CALLS ==='
+          grep -RInE 'new cn\.xiaochuankeji\.zuiyouLite\.ui\.main\.dynamic\.a|new a\(|SourceService\.INSTANCE|SourceService\.c\(|getHomeTabConfigJson' "$SRC/cn/xiaochuankeji/zuiyouLite" \
+            --include='*.java' | grep -v '@Metadata' | head -n 1800 || true
+          echo '=== CONFIG / HOT-CONFIG MODEL FIELDS ==='
+          for file in "$APP/json/config/AppConfigJsonHot.java" "$APP/json/config/AppConfigJsonCold.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              grep -nE '@SerializedName|HomeTabConfig|tab|navigator|main_tab|source|url|md5|version' "$file" | head -n 700
+            fi
+          done
