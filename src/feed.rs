@@ -1048,7 +1048,6 @@ mod tests {
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
             [
-                "关注",
                 "推荐",
                 "图文",
                 "视频",
@@ -1068,7 +1067,7 @@ mod tests {
                 .iter()
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
-            ["点赞", "收藏", "浏览历史", "插眼", "登录 / 切换账号"]
+            ["点赞", "收藏", "浏览历史", "插眼", "关注", "登录 / 切换账号"]
         );
         assert!(page.filters[1].required);
         assert_eq!(page.filters[1].selected, None);
