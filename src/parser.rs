@@ -671,7 +671,7 @@ pub fn parse_playlist_folder_response(raw: &Value) -> Result<ParsedPlaylistFolde
             }
         }
         if !object.contains_key("videos") {
-            if let Some(videos) = cloud_video.get("video_jsons") {
+            if let Some(videos) = cloud_video.get("videos").or_else(|| cloud_video.get("video_jsons")) {
                 object.insert("videos".to_owned(), videos.clone());
             }
         }
@@ -2046,6 +2046,41 @@ mod tests {
         assert!(page.posts[0].media[0].url.ends_with("/playlist/native.mp4"));
         assert_eq!(page.next_cursor.as_deref(), Some("playlist-next-2"));
         assert!(page.has_more);
+    }
+
+    #[test]
+    fn parses_cloud_video_folder_item_without_embedded_origin_post() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "lists": [{
+                    "id": 90002,
+                    "fid": 123,
+                    "mid": 456,
+                    "obj_id": "905987639843",
+                    "imgs": [{ "id": "2540185756", "video": 1 }],
+                    "videos": {
+                        "2540185756": {
+                            "urlsrc": "https://video03.szsttkj.com/playlist/fallback.mp4",
+                            "url": "https://video03.szsttkj.com/playlist/fallback.mp4"
+                        }
+                    },
+                    "origin_member": { "name": "备用播主" }
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let page = super::parse_playlist_folder_response(&raw).unwrap();
+        assert_eq!(page.posts.len(), 1);
+        assert_eq!(page.posts[0].id, "905987639843");
+        assert_eq!(page.posts[0].author.as_deref(), Some("备用播主"));
+        assert_eq!(page.posts[0].media.len(), 1);
+        assert_eq!(page.posts[0].media[0].kind, MediaKind::Video);
+        assert_eq!(
+            page.posts[0].media[0].url,
+            "https://video03.szsttkj.com/playlist/fallback.mp4"
+        );
     }
 
     #[test]
