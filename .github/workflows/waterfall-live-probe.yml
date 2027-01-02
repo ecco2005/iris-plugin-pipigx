@@ -1,0 +1,31 @@
+name: Waterfall live API probe
+on:
+  pull_request:
+    paths:
+      - "tests/wasm_live_probe.cjs"
+      - ".github/workflows/waterfall-live-probe.yml"
+      - "src/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: waterfall-live-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  live-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build plugin Wasm
+        run: cargo build --locked --release --target wasm32-unknown-unknown
+      - name: Probe live guest, hot-config and waterfall APIs
+        run: node tests/wasm_live_probe.cjs target/wasm32-unknown-unknown/release/iris_plugin_pipigx.wasm
