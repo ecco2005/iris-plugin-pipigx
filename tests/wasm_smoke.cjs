@@ -162,6 +162,34 @@ async function main() {
   const guestBody = Buffer.from(JSON.stringify({ ret: 1, mid: 123456, token: 'guest-token', pw: 'guest-pw' }));
   completeRead(guestRead.id, 9001, guestBody, 'GuestBodyCompleted');
 
+  // The app loads AppConfigJsonHot before the first feed so the selector can
+  // expose all dynamic waterfall NavigatorTags.
+  const hotConfigStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/config/get_hot_config'),
+    'native hot-config HttpStart',
+  );
+  assert.equal(hotConfigStart.task.method, 'POST');
+  const hotConfigRead = completeHttpStart(
+    hotConfigStart.id, hotConfigStart.task.url, 9101, 'HotConfigHttpStartCompleted',
+  );
+  completeRead(
+    hotConfigRead.id, 9101,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      hot_config: JSON.stringify({
+        config: {
+          homeTab: {
+            items: [
+              { ename: 'creator_channel', tab_id: 991, name: '皮友拍', type: 'waterfall' },
+              { ename: 'campus_channel', tab_id: 992, name: '校园', type: 'waterfall' },
+            ],
+          },
+        },
+      }),
+    })),
+    'HotConfigBodyCompleted',
+  );
+
   const feedStart = latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
     'recommendation HttpStart',
@@ -233,7 +261,7 @@ async function main() {
   assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
-    ['推荐', '图文', '视频', '直播', '播单', '刷新列表']);
+    ['推荐', '图文', '视频', '直播', '播单', '皮友拍', '校园', '刷新列表']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
   assert.equal(page.filters[1].label, '我的');
@@ -407,39 +435,15 @@ async function main() {
   assert.equal(favoritesStart.task.method, 'POST');
   assert.ok(favoritesStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
-  // Selecting the dynamic 皮友拍 placeholder must fetch the Android hot config
-  // before issuing the same /index/recommend route with the native waterfall tag.
+  // The dynamically loaded 皮友拍 NavigatorTag selects the waterfall route.
+  const waterfallOption = page.filters[0].options.find(option => option.label === '皮友拍');
+  assert.ok(waterfallOption && waterfallOption.value.startsWith('navtag:'));
   const waterfallBrowse = callEvent(windowEvent({
     event: 'source_browse', request_id: '130', source_id: 'recommend',
     folder_id: null, page: null, query: null,
-    filters: { pipi_tab: '皮友拍' },
+    filters: { pipi_tab: waterfallOption.value },
   }), 'WaterfallCategoryBrowse');
   assert.deepEqual(waterfallBrowse, []);
-  const hotConfigStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/config/get_hot_config'),
-    'native hot-config HttpStart',
-  );
-  assert.equal(hotConfigStart.task.method, 'POST');
-  const hotConfigRead = completeHttpStart(
-    hotConfigStart.id, hotConfigStart.task.url, 9101, 'HotConfigHttpStartCompleted',
-  );
-  completeRead(
-    hotConfigRead.id, 9101,
-    Buffer.from(JSON.stringify({
-      ret: 1,
-      hot_config: JSON.stringify({
-        config: {
-          homeTab: {
-            items: [
-              { ename: 'creator_channel', tab_id: 991, name: '皮友拍', type: 'waterfall' },
-              { ename: 'campus_channel', tab_id: 992, name: '校园', type: 'waterfall' },
-            ],
-          },
-        },
-      }),
-    })),
-    'HotConfigBodyCompleted',
-  );
   const waterfallFeedStart = latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
     'native waterfall /index/recommend HttpStart',
@@ -452,7 +456,7 @@ async function main() {
     waterfallFeedRead.id, 9102,
     Buffer.from(JSON.stringify({
       ret: 1,
-      data: { list: [], next_cb: '', topic_card: [], topic_recommend: null },
+      data: { list: [], next_cb: '', topic_card: null, tips: '', topic_rec_index: 0, topic_recommend: [] },
     })),
     'WaterfallFeedBodyCompleted',
   );
