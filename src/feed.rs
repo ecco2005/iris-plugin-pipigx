@@ -1128,10 +1128,11 @@ mod tests {
 
     #[test]
     fn live_square_request_matches_native_tab_and_cursor_fields() {
+        let next_cb = r#"{"more":1,"page":"next"}"#;
         assert_eq!(super::live_square_request_fields(0, None), json!({"type": 0}));
         assert_eq!(
-            super::live_square_request_fields(7, Some("{\\"more\\":1,\\"page\\":\\"next\\"}")),
-            json!({"type": 7, "next_cb": "{\\"more\\":1,\\"page\\":\\"next\\"}"})
+            super::live_square_request_fields(7, Some(next_cb)),
+            json!({"type": 7, "next_cb": next_cb})
         );
         assert_eq!(super::LIVE_API_BASE, "https://liveapi.ippzone.com");
     }
