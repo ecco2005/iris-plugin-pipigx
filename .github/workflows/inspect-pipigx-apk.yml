@@ -556,3 +556,28 @@ jobs:
           grep -RInE 'class .*Source|mBaseLiveSource|newHomeEnabled|LiveRoomService|room/recommend|room/index_type' \
             "$APP/ui/main/dynamic" "$SRC/cn/xiaochuankeji/live/ui/square" "$SRC/cn/xiaochuankeji/live/net/api" \
             --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1400p' || true
+
+      - name: Resolve live square tab types and room-card parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          LIVE="$SRC/cn/xiaochuankeji/live"
+          echo '=== COMPLETE LIVE SQUARE TAB-TYPE MAPPING ==='
+          nl -ba "$LIVE/ui/square/data/LiveSquare.java" | sed -n '340,620p'
+          echo '=== LIVE TAB ITEM MODEL AND CONSTRUCTORS ==='
+          find "$LIVE" -type f -iname '*LiveTabItem*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,280p'
+          done
+          echo '=== LIVE TAB CONFIG / DEFAULT TAB CONSTRUCTION ==='
+          grep -RInE 'LiveTabItem|squareOfDefault|setTabItem|tabType|tab_type|tab_name|tabName|type.*next_cb' "$LIVE" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1000p' || true
+          echo '=== LIVE SQUARE ITEM VALIDATION AND JSON CARD KEYS ==='
+          nl -ba "$LIVE/ui/square/data/LiveSquareItem.java" | sed -n '60,150p'
+          echo '=== LIVE TAB TYPE RESPONSE / CONFIG DTO FIELDS ==='
+          grep -RInE '@SerializedName|class .*Tab|tabType|tab_type|type;' "$LIVE/ui/square" "$LIVE/net/data" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== LIVE API SERVICE BASE AND INDEX ENDPOINT ==='
+          nl -ba "$LIVE/net/api/LiveRoomApi.java" | sed -n '110,130p'
+          nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '205,220p;310,326p'
