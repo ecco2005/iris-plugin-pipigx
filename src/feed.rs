@@ -1120,6 +1120,8 @@ mod tests {
         assert_eq!(page.entries.len(), 2);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
         assert_eq!(page.entries[1].kind, SourceEntryKind::Photo);
+        assert_eq!(page.entries[0].actions.len(), 4);
+        assert_eq!(page.entries[0].actions[3].id, super::FAVORITE_ACTION_ID);
         assert_eq!(page.next_page.as_deref(), Some("down:1"));
         assert_eq!(page.filters.len(), 2);
         assert_eq!(page.filters[0].id, super::FEED_TAB_FILTER_ID);
