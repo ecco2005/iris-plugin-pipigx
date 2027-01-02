@@ -135,11 +135,27 @@ function showCommands(commands, phase) {
       httpSummary.push({ phase, sourceError: command.message });
     } else if (command.command === 'provide_source_page') {
       const entries = command.page.entries || [];
-      const category = (command.page.filters || []).find(filter => filter.id === 'pipi_tab');
+      const filters = command.page.filters || [];
+      const category = filters.find(filter => filter.id === 'pipi_tab');
       const waterfall = category && (category.options || []).find(option =>
-        option.label === '皮友拍' && String(option.value).startsWith('navtag:')
+        String(option.value).startsWith('navtag:') &&
+        (option.label === '皮友拍' || (() => {
+          try {
+            const raw = Buffer.from(String(option.value).slice(7), 'base64').toString('utf8');
+            const tag = JSON.parse(raw);
+            return tag.type === 'waterfall' && (tag.title === '皮友拍' || tag.name === '皮友拍');
+          } catch (_) { return false; }
+        })())
       );
       if (waterfall) waterfallSelection = waterfall.value;
+      console.log('PLUGIN_FILTER_DIAGNOSTIC ' + JSON.stringify(filters.map(filter => ({
+        id: filter.id, label: filter.label,
+        options: (filter.options || []).map(option => ({
+          label: option.label, value: String(option.value).startsWith('navtag:')
+            ? (() => { try { return JSON.parse(Buffer.from(String(option.value).slice(7), 'base64').toString('utf8')); } catch (_) { return option.value; } })()
+            : option.value
+        }))
+      }))));
       const videos = entries.filter(entry => entry.kind === 'video').length;
       const photos = entries.filter(entry => entry.kind === 'photo').length;
       console.log('PLUGIN_SOURCE_PAGE phase=' + phase + ' entries=' + entries.length + ' videos=' + videos + ' photos=' + photos);
