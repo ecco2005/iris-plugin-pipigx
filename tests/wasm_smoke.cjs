@@ -231,14 +231,14 @@ async function main() {
   assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
-    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
+    ['推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
   assert.equal(page.filters[1].label, '我的');
   assert.deepEqual(page.filters[1].options.map(option => option.value),
-    ['likes', 'favorites', 'history', 'mark_eye', 'manage_pipigx_account']);
+    ['likes', 'favorites', 'history', 'mark_eye', 'following', 'manage_pipigx_account']);
   assert.deepEqual(page.filters[1].options.map(option => option.label),
-    ['点赞', '收藏', '浏览历史', '插眼', '登录 / 切换账号']);
+    ['点赞', '收藏', '浏览历史', '插眼', '关注', '登录 / 切换账号']);
   assert.equal(page.filters[1].selected, null);
   assert.equal(page.filters[1].required, true);
   assert.equal(page.filters[0].options.at(-1).value, 'refresh_recommendations');
