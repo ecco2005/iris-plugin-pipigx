@@ -42,6 +42,30 @@ pub struct ParsedCommentPage {
     pub has_more: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistFolder {
+    pub id: String,
+    pub mid: String,
+    pub name: String,
+    pub item_count: u64,
+    pub description: String,
+    pub cover: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistCatalogPage {
+    pub folders: Vec<ParsedPlaylistFolder>,
+    pub next_offset: u64,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistFolderPage {
+    pub posts: Vec<ParsedPost>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
 /// Remove characters rejected by Iris' text validators and keep a UTF-8 byte budget.
 /// `single_line` is used for media titles and creator names; descriptions
 /// may retain line feeds and tabs, but never carriage returns or bidi controls.
@@ -498,6 +522,178 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
             }
         }
     }
+}
+
+/// Parse the first page of /misc/tab_playlist_v2. The Android model reads
+/// the recommended cards from data.rec_play_list.list, with an offset cursor.
+pub fn parse_playlist_catalog_response(raw: &Value) -> Result<ParsedPlaylistCatalogPage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let recommendation = data
+        .get("rec_play_list")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单首页缺少 rec_play_list".to_owned()))?;
+    let list = recommendation
+        .get("list")
+        .or_else(|| recommendation.get("lists"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单首页没有返回列表".to_owned()))?;
+
+    let mut folders = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        let folder = item.get("folder").filter(|value| value.is_object()).unwrap_or(item);
+        let id = ["id", "fid"]
+            .iter()
+            .find_map(|key| folder.get(*key).map(value_as_id))
+            .unwrap_or_default();
+        let mid = folder.get("mid").map(value_as_id).unwrap_or_default();
+        if id.is_empty()
+            || mid.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !mid.bytes().all(|byte| byte.is_ascii_digit())
+            || !seen.insert(format!("{id}:{mid}"))
+        {
+            continue;
+        }
+        let name = ["name", "title"]
+            .iter()
+            .find_map(|key| folder.get(*key).and_then(Value::as_str))
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("播单 {id}"));
+        let item_count = ["item_count", "count", "total_count"]
+            .iter()
+            .find_map(|key| folder.get(*key).and_then(Value::as_u64))
+            .or_else(|| item.get("item_count").and_then(Value::as_u64))
+            .unwrap_or(0);
+        let description = item
+            .get("desc")
+            .or_else(|| folder.get("desc"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 900, false))
+            .unwrap_or_default();
+        let cover = folder
+            .get("cover")
+            .and_then(Value::as_str)
+            .and_then(|url| normalize_feed_media_url(url).ok())
+            .or_else(|| {
+                folder
+                    .get("imgs")
+                    .and_then(Value::as_array)
+                    .and_then(|images| images.first())
+                    .and_then(|image| {
+                        let image_id = image
+                            .get("id")
+                            .or_else(|| image.get("media_id"))
+                            .map(value_as_id)
+                            .unwrap_or_default();
+                        image_url(image, &image_id)
+                    })
+                    .and_then(|url| normalize_feed_media_url(&url).ok())
+            });
+        folders.push(ParsedPlaylistFolder {
+            id,
+            mid,
+            name,
+            item_count,
+            description,
+            cover,
+        });
+    }
+
+    let has_more = recommendation
+        .get("more")
+        .is_some_and(json_truthy);
+    let next_offset = recommendation
+        .get("offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    Ok(ParsedPlaylistCatalogPage {
+        folders,
+        next_offset,
+        has_more,
+    })
+}
+
+/// Parse /misc/playlist_folder_landing_page. CloudVideoListBean stores each
+/// cloud-video item separately; its origin_post is the original PostDataBean.
+/// Retain the original post ID so comment/favorite/share actions stay attached
+/// to the source post, not to a playlist-local media record.
+pub fn parse_playlist_folder_response(raw: &Value) -> Result<ParsedPlaylistFolderPage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let list = data
+        .get("lists")
+        .or_else(|| data.get("list"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单详情没有返回 CloudVideoListBean.lists".to_owned()))?;
+
+    let mut posts = Vec::new();
+    for cloud_video in list {
+        let mut post = if let Some(origin) = cloud_video
+            .get("origin_post")
+            .filter(|value| value.is_object())
+        {
+            origin.clone()
+        } else {
+            cloud_video.clone()
+        };
+        let Some(object) = post.as_object_mut() else {
+            continue;
+        };
+        if !object.contains_key("id") {
+            if let Some(id) = cloud_video.get("obj_id").or_else(|| cloud_video.get("id")) {
+                object.insert("id".to_owned(), id.clone());
+            }
+        }
+        if !object.contains_key("imgs") {
+            if let Some(images) = cloud_video.get("imgs") {
+                object.insert("imgs".to_owned(), images.clone());
+            }
+        }
+        if !object.contains_key("videos") {
+            if let Some(videos) = cloud_video.get("video_jsons") {
+                object.insert("videos".to_owned(), videos.clone());
+            }
+        }
+        if !object.contains_key("member") {
+            if let Some(member) = cloud_video.get("origin_member") {
+                object.insert("member".to_owned(), member.clone());
+            }
+        }
+        posts.push(post);
+    }
+
+    let posts = if posts.is_empty() {
+        Vec::new()
+    } else {
+        parse_post_items(&posts)?
+    };
+    if !list.is_empty() && posts.is_empty() {
+        return Err(api_error(raw).unwrap_or_else(|| "播单详情没有可播放的原帖媒体".to_owned()));
+    }
+    let next_cursor = data
+        .get("next_cb")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned);
+    let has_more = data.get("more").is_some_and(json_truthy);
+    Ok(ParsedPlaylistFolderPage {
+        posts,
+        next_cursor,
+        has_more,
+    })
+}
+
+fn json_truthy(value: &Value) -> bool {
+    value.as_bool() == Some(true)
+        || value.as_i64().is_some_and(|number| number != 0)
+        || value.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
 }
 
 /// Parse /favorites/post/list exactly as the Android CollectionModel does:
@@ -1755,6 +1951,87 @@ mod tests {
         let page = super::parse_review_response(&data).unwrap();
         assert_eq!(page.comments.len(), 1);
         assert!(page.comments[0].media.is_empty());
+    }
+
+    #[test]
+    fn parses_native_playlist_catalog_folder_cards_and_offset() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "rec_play_list": {
+                    "list": [{
+                        "folder": {
+                            "id": 123,
+                            "mid": 456,
+                            "name": "周末精选",
+                            "item_count": 18,
+                            "imgs": [{
+                                "id": 789,
+                                "url": "https://file.ippzone.com/playlist/cover.jpg"
+                            }]
+                        },
+                        "desc": "好看的视频都在这里"
+                    }],
+                    "offset": 20,
+                    "more": 1
+                },
+                "part_data": []
+            }
+        });
+        let page = super::parse_playlist_catalog_response(&raw).unwrap();
+        assert_eq!(page.folders.len(), 1);
+        assert_eq!(page.folders[0].id, "123");
+        assert_eq!(page.folders[0].mid, "456");
+        assert_eq!(page.folders[0].name, "周末精选");
+        assert_eq!(page.folders[0].item_count, 18);
+        assert_eq!(page.folders[0].description, "好看的视频都在这里");
+        assert!(page.folders[0].cover.as_deref().unwrap().ends_with("/playlist/cover.jpg"));
+        assert_eq!(page.next_offset, 20);
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn parses_native_playlist_folder_cloud_videos_as_original_posts() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "lists": [{
+                    "id": 90001,
+                    "obj_id": "905987639842",
+                    "fid": 123,
+                    "mid": 456,
+                    "video_jsons": {
+                        "2540185755": {
+                            "urlsrc": "https://video03.szsttkj.com/playlist/native.mp4"
+                        }
+                    },
+                    "imgs": [{ "id": "2540185755", "video": 1 }],
+                    "origin_post": {
+                        "id": "905987639842",
+                        "content": "播单里的原帖视频",
+                        "member": { "name": "播主" },
+                        "imgs": [{ "id": "2540185755", "video": 1 }],
+                        "videos": {
+                            "2540185755": {
+                                "urlsrc": "https://video03.szsttkj.com/playlist/native.mp4"
+                            }
+                        }
+                    }
+                }],
+                "more": 1,
+                "next_cb": "playlist-next-2",
+                "folder": { "id": 123, "mid": 456, "name": "周末精选" }
+            }
+        });
+        let page = super::parse_playlist_folder_response(&raw).unwrap();
+        assert_eq!(page.posts.len(), 1);
+        assert_eq!(page.posts[0].id, "905987639842");
+        assert_eq!(page.posts[0].author.as_deref(), Some("播主"));
+        assert_eq!(page.posts[0].media.len(), 1);
+        assert_eq!(page.posts[0].media[0].kind, super::MediaKind::Video);
+        assert!(page.posts[0].media[0].url.ends_with("/playlist/native.mp4"));
+        assert_eq!(page.next_cursor.as_deref(), Some("playlist-next-2"));
+        assert!(page.has_more);
     }
 
     #[test]
