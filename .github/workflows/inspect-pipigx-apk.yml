@@ -581,3 +581,26 @@ jobs:
           echo '=== LIVE API SERVICE BASE AND INDEX ENDPOINT ==='
           nl -ba "$LIVE/net/api/LiveRoomApi.java" | sed -n '110,130p'
           nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '205,220p;310,326p'
+
+      - name: Trace live stream URL decoding and API request interceptors
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          LIVE="$SRC/cn/xiaochuankeji/live"
+          echo '=== LIVE PLAY CHANNEL URL DECODER ==='
+          find "$LIVE" -path '*/utils/z.java' -print -exec sh -c 'nl -ba "$1" | sed -n "1,280p"' _ {} \;
+          echo '=== AUTH PLAY URI MODEL ==='
+          find "$LIVE" -iname '*AuthPlayUriItem*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,260p'
+          done
+          echo '=== LIVE ROOM API BUILDER ==='
+          nl -ba "$LIVE/net/api/LiveRoomApi.java" | sed -n '1,220p'
+          echo '=== LIVE NETWORK CLIENT / INTERCEPTORS ==='
+          grep -RInE 'hostAddress|X-Xc|X-UUID|ZYP|Interceptor|addInterceptor|RequestInterceptor|OkHttpClient|Retrofit' "$LIVE/net" "$LIVE/bridge" \
+            --include='*.java' | sed -n '1,1100p' || true
+          echo '=== LIVE ROOM SERVICE REQUEST METHODS ==='
+          nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '1,380p'
+          echo '=== PLAY CHANNEL URL TRANSFORM HELPER REFERENCES ==='
+          grep -RInE 'play_channels|AuthPlayUriItem|\.playUri|z\.b\(' "$LIVE" --include='*.java' | sed -n '1,900p' || true
