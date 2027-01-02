@@ -93,6 +93,7 @@ enum ActivityKind {
     LikedReviews,
     Favorites,
     MarkEye,
+    Following,
 }
 
 struct PendingRequest {
@@ -388,6 +389,9 @@ impl Plugin {
                                     feed::MARK_EYE_FOLDER_ID => {
                                         Some((ActivityKind::MarkEye, "插眼"))
                                     }
+                                    feed::FOLLOWING_FOLDER_ID => {
+                                        Some((ActivityKind::Following, "关注"))
+                                    }
                                     _ => None,
                                 };
                                 if let Some((kind, title)) = activity {
@@ -501,6 +505,17 @@ impl Plugin {
                                             ActivityKind::MarkEye,
                                             feed::MARK_EYE_FOLDER_ID.to_owned(),
                                             "插眼",
+                                            page.as_deref(),
+                                        );
+                                    }
+                                    Some("following") => {
+                                        return Self::begin_personal_list(
+                                            host,
+                                            state,
+                                            request_id,
+                                            ActivityKind::Following,
+                                            feed::FOLLOWING_FOLDER_ID.to_owned(),
+                                            "关注",
                                             page.as_deref(),
                                         );
                                     }
@@ -1639,6 +1654,17 @@ impl Plugin {
                     }),
                 )
             }
+            ActivityKind::Following => {
+                let offset = cursor.get("offset").and_then(Value::as_str).unwrap_or("");
+                (
+                    "/attention/follow_list",
+                    json!({
+                        "offset": offset,
+                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "scenes_type": 4
+                    }),
+                )
+            }
         };
         let body = if kind == ActivityKind::Favorites {
             // Native CollectionModel calls z7.d.e(next_cb, mid, ""), whose
@@ -2546,10 +2572,10 @@ impl Plugin {
                 title,
                 cursor,
             } => {
-                let posts_result = if kind == ActivityKind::Favorites {
-                    parser::parse_favorites_response(&value)
-                } else {
-                    parser::parse_activity_response(&value)
+                let posts_result = match kind {
+                    ActivityKind::Favorites => parser::parse_favorites_response(&value),
+                    ActivityKind::Following => parser::parse_recommend_response(&value),
+                    _ => parser::parse_activity_response(&value),
                 };
                 let posts = match posts_result {
                     Ok(posts) => posts,
@@ -2625,6 +2651,17 @@ impl Plugin {
                                 })
                                 .to_string(),
                             )
+                        } else {
+                            None
+                        }
+                    }
+                    ActivityKind::Following => {
+                        let offset = response_value(&value, "offset")
+                            .and_then(|v| v.as_str().map(str::to_owned)
+                                .or_else(|| v.as_u64().map(|n| n.to_string())))
+                            .unwrap_or_default();
+                        if more && !offset.is_empty() {
+                            Some(json!({"kind": "following", "offset": offset}).to_string())
                         } else {
                             None
                         }
@@ -2945,6 +2982,7 @@ fn activity_kind_key(kind: ActivityKind) -> &'static str {
         ActivityKind::LikedReviews => "liked_reviews",
         ActivityKind::Favorites => "favorites",
         ActivityKind::MarkEye => "mark_eye",
+        ActivityKind::Following => "following",
     }
 }
 
