@@ -883,7 +883,7 @@ mod tests {
             ])
         );
         assert_eq!(feed_body["filter"], "all");
-        assert_eq!(feed_body["tab"], "推荐");
+        assert_eq!(feed_body["tab"], "recommend");
         assert_eq!(feed_body["session_id"], "feed-session");
         assert_eq!(feed_body["h_m"], 123456);
         assert_eq!(feed_body["token"], "guest-token");
