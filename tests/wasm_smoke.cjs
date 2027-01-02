@@ -461,7 +461,7 @@ async function main() {
     'WaterfallFeedBodyCompleted',
   );
   assert.equal(waterfallPageCommands.length, 1);
-  assert.equal(waterfallPageCommands[0].command, 'provide_source_page');
+  assert.equal(waterfallPageCommands[0].command, 'provide_source_page', JSON.stringify(waterfallPageCommands[0]));
   assert.equal(waterfallPageCommands[0].page.title, '皮皮搞笑 · 皮友拍');
   assert.ok(waterfallPageCommands[0].page.filters[0].options.some(
     option => option.label === '校园' && option.value.startsWith('navtag:'),
