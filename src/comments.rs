@@ -161,9 +161,16 @@ mod tests {
     #[test]
     fn reviews_v2_first_page_maps_confirmed_fields() {
         let fields = reviews_v2_fields(ReviewsV2Request {
-            post_id: 123, page: 0, next_cb: Some(""), review_ids: &[7, 8],
-            sort: "hot", page_source: None, first_page_fullplayer: true,
-            last_rid: None, jump_to_rid: None, pre_rid: None,
+            post_id: 123,
+            page: 0,
+            next_cb: Some(""),
+            review_ids: &[7, 8],
+            sort: "hot",
+            page_source: None,
+            first_page_fullplayer: true,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
         });
         assert_eq!(fields["pid"], json!(123));
         assert_eq!(fields["page"], json!(0));
@@ -196,9 +203,16 @@ mod tests {
     #[test]
     fn reviews_v2_cursor_precedence_matches_android_builder() {
         let fields = reviews_v2_fields(ReviewsV2Request {
-            post_id: 123, page: 2, next_cb: Some("next"), review_ids: &[],
-            sort: "hot", page_source: None, first_page_fullplayer: false,
-            last_rid: Some(20), jump_to_rid: Some(30), pre_rid: Some(10),
+            post_id: 123,
+            page: 2,
+            next_cb: Some("next"),
+            review_ids: &[],
+            sort: "hot",
+            page_source: None,
+            first_page_fullplayer: false,
+            last_rid: Some(20),
+            jump_to_rid: Some(30),
+            pre_rid: Some(10),
         });
         assert_eq!(fields["pre_rid"], json!(10));
         assert_eq!(fields["jump_to_rid"], json!(30));
@@ -206,9 +220,16 @@ mod tests {
         assert!(fields.get("next_cb").is_none());
 
         let last = reviews_v2_fields(ReviewsV2Request {
-            post_id: 123, page: 3, next_cb: Some("next"), review_ids: &[],
-            sort: "new", page_source: None, first_page_fullplayer: false,
-            last_rid: Some(20), jump_to_rid: None, pre_rid: None,
+            post_id: 123,
+            page: 3,
+            next_cb: Some("next"),
+            review_ids: &[],
+            sort: "new",
+            page_source: None,
+            first_page_fullplayer: false,
+            last_rid: Some(20),
+            jump_to_rid: None,
+            pre_rid: None,
         });
         assert_eq!(last["last_rid"], json!(20));
         assert!(last.get("next_cb").is_none());
@@ -217,9 +238,16 @@ mod tests {
     #[test]
     fn reviews_v2_normal_comment_pagination_uses_next_cb_without_anchor_ids() {
         let fields = reviews_v2_fields(ReviewsV2Request {
-            post_id: 123, page: 1, next_cb: Some("opaque"), review_ids: &[],
-            sort: "hot", page_source: None, first_page_fullplayer: false,
-            last_rid: None, jump_to_rid: None, pre_rid: None,
+            post_id: 123,
+            page: 1,
+            next_cb: Some("opaque"),
+            review_ids: &[],
+            sort: "hot",
+            page_source: None,
+            first_page_fullplayer: false,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
         });
         assert_eq!(fields["next_cb"], json!("opaque"));
         assert_eq!(fields["sort"], json!("hot"));
@@ -230,14 +258,21 @@ mod tests {
     #[test]
     fn reviews_v2_merges_only_verified_page_source_fields() {
         let fields = reviews_v2_fields(ReviewsV2Request {
-            post_id: 123, page: 0, next_cb: None, review_ids: &[],
+            post_id: 123,
+            page: 0,
+            next_cb: None,
+            review_ids: &[],
             sort: "hot",
             page_source: Some(ReviewsV2PageSource {
-                from_page: Some("fullplayer"), cur_page: Some("reviewdetail"),
-                root_is_fullplayer: true, from_playlist: true,
+                from_page: Some("fullplayer"),
+                cur_page: Some("reviewdetail"),
+                root_is_fullplayer: true,
+                from_playlist: true,
             }),
-            first_page_fullplayer: false, last_rid: None,
-            jump_to_rid: None, pre_rid: None,
+            first_page_fullplayer: false,
+            last_rid: None,
+            jump_to_rid: None,
+            pre_rid: None,
         });
         assert_eq!(fields["from_page"], json!("fullplayer"));
         assert_eq!(fields["cur_page"], json!("reviewdetail"));
@@ -247,22 +282,38 @@ mod tests {
 
     #[test]
     fn flat_replies_first_page_omits_empty_cursor() {
-        assert_eq!(flat_sub_reviews_fields(123, 456, None), json!({"pid":123,"prid":456}));
-        assert_eq!(flat_sub_reviews_fields(123, 456, Some("")), json!({"pid":123,"prid":456}));
+        assert_eq!(
+            flat_sub_reviews_fields(123, 456, None),
+            json!({"pid":123,"prid":456})
+        );
+        assert_eq!(
+            flat_sub_reviews_fields(123, 456, Some("")),
+            json!({"pid":123,"prid":456})
+        );
     }
 
     #[test]
     fn flat_replies_next_page_preserves_opaque_cursor() {
-        assert_eq!(flat_sub_reviews_fields(123, 456, Some("opaque-next-cursor")),
-            json!({"pid":123,"prid":456,"next_cb":"opaque-next-cursor"}));
+        assert_eq!(
+            flat_sub_reviews_fields(123, 456, Some("opaque-next-cursor")),
+            json!({"pid":123,"prid":456,"next_cb":"opaque-next-cursor"})
+        );
     }
 
     #[test]
     fn sub_reviews_v3_maps_confirmed_fields_and_optional_lists() {
         let fields = sub_reviews_v3_fields(SubReviewsV3Request {
-            post_id: 10, parent_comment_id: 20, status: 2, get_post: 0,
-            offset: 30, from: "", review_ids: &[31, 32], sort: "ct",
-            page_source: None, second_level_comment_id: Some(40), page: 1,
+            post_id: 10,
+            parent_comment_id: 20,
+            status: 2,
+            get_post: 0,
+            offset: 30,
+            from: "",
+            review_ids: &[31, 32],
+            sort: "ct",
+            page_source: None,
+            second_level_comment_id: Some(40),
+            page: 1,
         });
         assert_eq!(fields["pid"], json!(10));
         assert_eq!(fields["prid"], json!(20));
@@ -281,9 +332,17 @@ mod tests {
     #[test]
     fn sub_reviews_v3_omits_optional_fields_when_not_present() {
         let fields = sub_reviews_v3_fields(SubReviewsV3Request {
-            post_id: 10, parent_comment_id: 20, status: 0, get_post: 0,
-            offset: 0, from: "", review_ids: &[], sort: "ct",
-            page_source: None, second_level_comment_id: None, page: 0,
+            post_id: 10,
+            parent_comment_id: 20,
+            status: 0,
+            get_post: 0,
+            offset: 0,
+            from: "",
+            review_ids: &[],
+            sort: "ct",
+            page_source: None,
+            second_level_comment_id: None,
+            page: 0,
         });
         assert!(fields.get("rids").is_none());
         assert!(fields.get("psid").is_none());

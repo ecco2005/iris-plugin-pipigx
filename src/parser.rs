@@ -470,11 +470,15 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
     // The current Android API represents "videos" as an object keyed by media ID,
     // not necessarily as an array. Accept both shapes or video-only favorites are
     // silently discarded before the normal media parser sees them.
-    let has_image_fields = ["imgs", "images", "image_list"]
-        .iter()
-        .any(|key| object.get(*key).is_some_and(|value| value.is_array() || value.is_object()));
+    let has_image_fields = ["imgs", "images", "image_list"].iter().any(|key| {
+        object
+            .get(*key)
+            .is_some_and(|value| value.is_array() || value.is_object())
+    });
     let has_media_fields = has_image_fields
-        || object.get("videos").is_some_and(|videos| videos.is_array() || videos.is_object());
+        || object
+            .get("videos")
+            .is_some_and(|videos| videos.is_array() || videos.is_object());
     let has_identity = ["id", "_id", "pid", "post_id"]
         .iter()
         .any(|key| object.contains_key(*key));
@@ -525,9 +529,8 @@ pub fn parse_favorites_response(raw: &Value) -> Result<Vec<ParsedPost>, String> 
     if posts.is_empty() {
         return Err("收藏接口返回了列表，但条目缺少原版 PostDataBean.c_type 字段".to_owned());
     }
-    parse_post_items(&posts).map_err(|message| {
-        api_error(raw).unwrap_or_else(|| format!("收藏列表解析失败：{message}"))
-    })
+    parse_post_items(&posts)
+        .map_err(|message| api_error(raw).unwrap_or_else(|| format!("收藏列表解析失败：{message}")))
 }
 
 /// Parse the first-level comment list returned by /review/reviewsV2.
@@ -561,7 +564,11 @@ fn push_video_payload(media: &mut Vec<MediaItem>, media_id: &str, video: &Value)
         .iter()
         .find_map(|key| video.get(*key).and_then(Value::as_str))
         .filter(|value| !value.is_empty())
-        .or_else(|| video.pointer("/qualities/0/urls/0/url").and_then(Value::as_str))
+        .or_else(|| {
+            video
+                .pointer("/qualities/0/urls/0/url")
+                .and_then(Value::as_str)
+        })
         .and_then(|value| normalize_feed_media_url(value).ok());
     let Some(url) = url else { return };
     let cover = video
@@ -629,8 +636,8 @@ fn append_comment_media_bucket(
                 if let Some(video) = video_for_id(videos, &media_id) {
                     push_video_payload(media, &media_id, video);
                 }
-            } else if let Some(url) = image_url(image, &media_id)
-                .and_then(|value| normalize_feed_media_url(&value).ok())
+            } else if let Some(url) =
+                image_url(image, &media_id).and_then(|value| normalize_feed_media_url(&value).ok())
             {
                 media.push(MediaItem {
                     kind: MediaKind::Image,
@@ -697,18 +704,8 @@ fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPa
         // CommentBean distinguishes media attached to this comment from media
         // attached to a quoted/source comment. Keep both buckets: videos are
         // keyed separately in the API and must not mask one another.
-        append_comment_media_bucket(
-            item.get("imgs"),
-            item.get("videos"),
-            &id,
-            &mut media,
-        );
-        append_comment_media_bucket(
-            item.get("simgs"),
-            item.get("svideos"),
-            &id,
-            &mut media,
-        );
+        append_comment_media_bucket(item.get("imgs"), item.get("videos"), &id, &mut media);
+        append_comment_media_bucket(item.get("simgs"), item.get("svideos"), &id, &mut media);
 
         let parent_id = item
             .get("prid")
@@ -743,7 +740,10 @@ fn parse_comment_page(raw: &Value, cursor_field: &str) -> Result<ParsedCommentPa
         });
     }
 
-    let root = raw.get("data").filter(|value| value.is_object()).unwrap_or(raw);
+    let root = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
     let has_more = root.get("more").is_some_and(|value| {
         value.as_bool() == Some(true)
             || value.as_i64().is_some_and(|number| number > 0)
@@ -810,9 +810,11 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
                 image_items.extend(items.iter().map(|image| (None, image)));
             }
             Some(Value::Object(items)) => {
-                if ["id", "media_id", "image_id", "url", "urlsrc", "urls", "video", "type"]
-                    .iter()
-                    .any(|key| items.contains_key(*key))
+                if [
+                    "id", "media_id", "image_id", "url", "urlsrc", "urls", "video", "type",
+                ]
+                .iter()
+                .any(|key| items.contains_key(*key))
                 {
                     image_items.push((None, images.unwrap()));
                 } else {
@@ -823,70 +825,71 @@ fn parse_post_items(list: &[Value]) -> Result<Vec<ParsedPost>, String> {
         }
 
         for (id_hint, img) in image_items {
-                let media_id = img
-                    .get("id")
-                    .or_else(|| img.get("media_id"))
-                    .or_else(|| img.get("image_id"))
-                    .map(value_as_id)
-                    .or_else(|| id_hint.map(str::to_owned))
-                    .unwrap_or_default();
-                if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
-                    continue;
-                }
-                // ServerImageBean.video is an integer status. Treat every positive
-                // status as video, not only the value 1, matching native isVideo()
-                // behavior across the app's image/video card variants.
-                let is_video = img.get("video").is_some_and(|v| {
-                    v.as_bool() == Some(true)
-                        || v.as_i64().is_some_and(|value| value > 0)
-                        || v.as_u64().is_some_and(|value| value > 0)
-                        || v.as_str().is_some_and(|value| value.parse::<i64>().is_ok_and(|n| n > 0))
-                        || v.is_object()
-                }) || img
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| v.eq_ignore_ascii_case("video"));
+            let media_id = img
+                .get("id")
+                .or_else(|| img.get("media_id"))
+                .or_else(|| img.get("image_id"))
+                .map(value_as_id)
+                .or_else(|| id_hint.map(str::to_owned))
+                .unwrap_or_default();
+            if media_id.is_empty() || !media_id.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            // ServerImageBean.video is an integer status. Treat every positive
+            // status as video, not only the value 1, matching native isVideo()
+            // behavior across the app's image/video card variants.
+            let is_video = img.get("video").is_some_and(|v| {
+                v.as_bool() == Some(true)
+                    || v.as_i64().is_some_and(|value| value > 0)
+                    || v.as_u64().is_some_and(|value| value > 0)
+                    || v.as_str()
+                        .is_some_and(|value| value.parse::<i64>().is_ok_and(|n| n > 0))
+                    || v.is_object()
+            }) || img
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case("video"));
 
-                if is_video {
-                    let Some(video) = video_for_id(videos, &media_id) else {
-                        continue;
-                    };
-                    let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
-                        .iter()
-                        .find_map(|key| video.get(*key).and_then(Value::as_str))
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            video
-                                .pointer("/qualities/0/urls/0/url")
-                                .and_then(Value::as_str)
-                        });
-                    let Some(url) = url.and_then(|raw| normalize_feed_media_url(raw).ok()) else {
-                        continue;
-                    };
-                    let cover = video
-                        .get("cover_urls")
-                        .and_then(Value::as_array)
-                        .and_then(|a| a.first())
-                        .and_then(Value::as_str)
-                        .and_then(|raw| normalize_feed_media_url(raw).ok())
-                        .or_else(|| cover_url(&media_id));
+            if is_video {
+                let Some(video) = video_for_id(videos, &media_id) else {
+                    continue;
+                };
+                let url = ["urlsrc", "url", "urlext", "h5url", "urlwm"]
+                    .iter()
+                    .find_map(|key| video.get(*key).and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        video
+                            .pointer("/qualities/0/urls/0/url")
+                            .and_then(Value::as_str)
+                    });
+                let Some(url) = url.and_then(|raw| normalize_feed_media_url(raw).ok()) else {
+                    continue;
+                };
+                let cover = video
+                    .get("cover_urls")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .and_then(|raw| normalize_feed_media_url(raw).ok())
+                    .or_else(|| cover_url(&media_id));
+                media.push(MediaItem {
+                    kind: MediaKind::Video,
+                    id: media_id,
+                    url,
+                    cover,
+                });
+            } else if let Some(raw_url) = image_url(img, &media_id) {
+                if let Ok(url) = normalize_feed_media_url(&raw_url) {
                     media.push(MediaItem {
-                        kind: MediaKind::Video,
+                        kind: MediaKind::Image,
                         id: media_id,
                         url,
-                        cover,
+                        cover: None,
                     });
-                } else if let Some(raw_url) = image_url(img, &media_id) {
-                    if let Ok(url) = normalize_feed_media_url(&raw_url) {
-                        media.push(MediaItem {
-                            kind: MediaKind::Image,
-                            id: media_id,
-                            url,
-                            cover: None,
-                        });
-                    }
                 }
             }
+        }
 
         // Favorites may mix images with videos, or encode videos as a map
         // or array. Append every video not already represented by a placeholder.
@@ -1712,8 +1715,14 @@ mod tests {
         assert_eq!(page.comments[0].media.len(), 1);
         assert_eq!(page.comments[0].media[0].kind, MediaKind::Video);
         assert_eq!(page.comments[0].media[0].id, "81015");
-        assert_eq!(page.comments[0].media[0].url, "https://video03.szsttkj.com/comment/reply-81015.mp4");
-        assert_eq!(page.comments[0].media[0].cover.as_deref(), Some("https://file.ippzone.com/comment/reply-81015-cover.jpg"));
+        assert_eq!(
+            page.comments[0].media[0].url,
+            "https://video03.szsttkj.com/comment/reply-81015.mp4"
+        );
+        assert_eq!(
+            page.comments[0].media[0].cover.as_deref(),
+            Some("https://file.ippzone.com/comment/reply-81015-cover.jpg")
+        );
     }
     #[test]
     fn accepts_empty_comment_page_and_surfaces_comment_api_errors() {

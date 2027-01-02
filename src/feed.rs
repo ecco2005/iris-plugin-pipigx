@@ -660,8 +660,6 @@ pub fn build_feed_page(
                 },
             ));
         }
-
-
     }
 
     let page = SourcePage {
@@ -700,11 +698,26 @@ pub fn build_feed_page(
                     id: PERSONAL_FILTER_ID.to_owned(),
                     label: "我的".to_owned(),
                     options: vec![
-                        SelectOption { value: "likes".to_owned(), label: "点赞".to_owned() },
-                        SelectOption { value: "favorites".to_owned(), label: "收藏".to_owned() },
-                        SelectOption { value: "history".to_owned(), label: "浏览历史".to_owned() },
-                        SelectOption { value: "mark_eye".to_owned(), label: "插眼".to_owned() },
-                        SelectOption { value: ACCOUNT_ACTION_ID.to_owned(), label: "登录 / 切换账号".to_owned() },
+                        SelectOption {
+                            value: "likes".to_owned(),
+                            label: "点赞".to_owned(),
+                        },
+                        SelectOption {
+                            value: "favorites".to_owned(),
+                            label: "收藏".to_owned(),
+                        },
+                        SelectOption {
+                            value: "history".to_owned(),
+                            label: "浏览历史".to_owned(),
+                        },
+                        SelectOption {
+                            value: "mark_eye".to_owned(),
+                            label: "插眼".to_owned(),
+                        },
+                        SelectOption {
+                            value: ACCOUNT_ACTION_ID.to_owned(),
+                            label: "登录 / 切换账号".to_owned(),
+                        },
                     ],
                     selected: None,
                     required: true,
@@ -852,7 +865,9 @@ mod tests {
         assert_eq!(feed_body["direction"], "up");
         assert_eq!(
             feed_body["c_types"],
-            json!([211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27])
+            json!([
+                211, 213, 1, 2, 111, 101, 103, 104, 105, 215, 401, 501, 220, 27
+            ])
         );
         assert_eq!(feed_body["filter"], "all");
         assert_eq!(feed_body["tab"], "推荐");
@@ -879,16 +894,15 @@ mod tests {
             ("直播", "live", "直播"),
             ("播单", "bodan", "播单"),
         ] {
-            let body: serde_json::Value = serde_json::from_str(
-                &super::recommend_request_body(&guest, "s", "up", label, 1),
-            ).unwrap();
+            let body: serde_json::Value =
+                serde_json::from_str(&super::recommend_request_body(&guest, "s", "up", label, 1))
+                    .unwrap();
             assert_eq!(body["filter"], expected_filter, "{label}");
             assert_eq!(body["tab"], expected_tab, "{label}");
         }
-        let live: serde_json::Value = serde_json::from_str(
-            &super::recommend_request_body(&guest, "s", "up", "直播", 1),
-        )
-        .unwrap();
+        let live: serde_json::Value =
+            serde_json::from_str(&super::recommend_request_body(&guest, "s", "up", "直播", 1))
+                .unwrap();
         assert_eq!(live["filter"], "live");
         assert_eq!(live["tab"], "直播");
     }
@@ -1014,8 +1028,7 @@ mod tests {
                 },
             ],
         };
-        let (page, media) =
-            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
+        let (page, media) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.source_id, "recommend");
         assert_eq!(page.entries.len(), 2);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
@@ -1029,7 +1042,16 @@ mod tests {
                 .iter()
                 .map(|option| option.label.as_str())
                 .collect::<Vec<_>>(),
-            ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单", "刷新列表"]
+            [
+                "关注",
+                "推荐",
+                "图文",
+                "视频",
+                "直播",
+                "皮友拍",
+                "播单",
+                "刷新列表"
+            ]
         );
         assert_eq!(page.filters[0].selected.as_deref(), Some("推荐"));
         assert!(page.filters[0].required);
@@ -1046,15 +1068,33 @@ mod tests {
         assert!(page.filters[1].required);
         assert_eq!(page.filters[1].selected, None);
         assert_eq!(
-            page.filters[0].options.last().map(|option| option.value.as_str()),
+            page.filters[0]
+                .options
+                .last()
+                .map(|option| option.value.as_str()),
             Some(REFRESH_ACTION_ID)
         );
-        assert_eq!(page.filters[0].options.last().map(|option| option.label.as_str()), Some("刷新列表"));
         assert_eq!(
-            page.filters[1].options.last().map(|option| option.value.as_str()),
+            page.filters[0]
+                .options
+                .last()
+                .map(|option| option.label.as_str()),
+            Some("刷新列表")
+        );
+        assert_eq!(
+            page.filters[1]
+                .options
+                .last()
+                .map(|option| option.value.as_str()),
             Some(ACCOUNT_ACTION_ID)
         );
-        assert_eq!(page.filters[1].options.last().map(|option| option.label.as_str()), Some("登录 / 切换账号"));
+        assert_eq!(
+            page.filters[1]
+                .options
+                .last()
+                .map(|option| option.label.as_str()),
+            Some("登录 / 切换账号")
+        );
         assert!(page.filters.iter().all(|filter| filter.required));
         assert_eq!(page.entries[0].actions.len(), 3);
         assert_eq!(page.entries[0].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
@@ -1063,7 +1103,10 @@ mod tests {
         assert_eq!(page.entries[0].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
         assert_eq!(page.entries[0].actions[2].label, "评论");
-        assert_eq!(page.entries[0].actions[2].icon.as_deref(), Some("message-circle"));
+        assert_eq!(
+            page.entries[0].actions[2].icon.as_deref(),
+            Some("message-circle")
+        );
         assert_eq!(page.entries[1].actions.len(), 3);
         assert_eq!(page.entries[1].actions[0].id, super::COPY_IMAGE_ACTION_ID);
         assert_eq!(page.entries[1].actions[0].label, "复制图片");
@@ -1182,8 +1225,7 @@ mod tests {
                 cover: None,
             }],
         };
-        let (page, cached) =
-            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         let entry = page
             .entries
             .iter()
@@ -1222,8 +1264,7 @@ mod tests {
                 },
             ],
         };
-        let (page, cached) =
-            build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
+        let (page, cached) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(
             page.entries
                 .iter()
@@ -1269,10 +1310,23 @@ mod tests {
         assert_eq!(page.entries.len(), 1);
         let image = &page.entries[0];
         assert_eq!(image.kind, SourceEntryKind::Photo);
-        assert!(image.actions.iter().any(|action| action.id == super::COMMENTS_ACTION_ID));
+        assert!(
+            image
+                .actions
+                .iter()
+                .any(|action| action.id == super::COMMENTS_ACTION_ID)
+        );
         let description = image.description.as_deref().expect("image description");
-        assert!(description.len() <= 512, "description={} bytes", description.len());
-        assert!(page.entries.iter().filter_map(|entry| entry.description.as_ref()).all(|value| value.len() <= 512));
+        assert!(
+            description.len() <= 512,
+            "description={} bytes",
+            description.len()
+        );
+        assert!(
+            page.entries
+                .iter()
+                .filter_map(|entry| entry.description.as_ref())
+                .all(|value| value.len() <= 512)
+        );
     }
-
 }

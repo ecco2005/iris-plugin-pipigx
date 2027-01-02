@@ -1,7 +1,7 @@
 //! Pipi Gaoxiao share-link resolver and minimal media browser for Iris.
 mod auth;
-mod crypto;
 mod comments;
+mod crypto;
 mod feed;
 mod parser;
 
@@ -215,9 +215,7 @@ impl Plugin {
                         action_id,
                         entry_id,
                         ..
-                    } if source_id == feed::SOURCE_ID
-                        && action_id == feed::COMMENTS_ACTION_ID =>
-                    {
+                    } if source_id == feed::SOURCE_ID && action_id == feed::COMMENTS_ACTION_ID => {
                         if let Some(media) = state.feed_media.get(&entry_id) {
                             Ok(vec![HostCommand::OpenSourceFolder {
                                 source_id: feed::SOURCE_ID.to_owned(),
@@ -259,7 +257,11 @@ impl Plugin {
                                 {
                                     (media.url.clone(), "已复制图片直链")
                                 }
-                                _ => return Ok(vec![ui::toast("此操作与媒体类型不匹配，或媒体地址不可用")]),
+                                _ => {
+                                    return Ok(vec![ui::toast(
+                                        "此操作与媒体类型不匹配，或媒体地址不可用",
+                                    )]);
+                                }
                             };
                             Ok(vec![
                                 HostCommand::CopyToClipboard { text: share_text },
@@ -341,16 +343,29 @@ impl Plugin {
                                 }]);
                             }
                             if let Some(folder) = folder_id.as_deref() {
-                                if let Some(post_id) = folder.strip_prefix(feed::COMMENTS_FOLDER_PREFIX) {
+                                if let Some(post_id) =
+                                    folder.strip_prefix(feed::COMMENTS_FOLDER_PREFIX)
+                                {
                                     return Self::begin_comments_browse(
-                                        host, state, request_id, post_id, page.as_deref(),
+                                        host,
+                                        state,
+                                        request_id,
+                                        post_id,
+                                        page.as_deref(),
                                     );
                                 }
                                 if let Some(rest) = folder.strip_prefix("comment:") {
                                     let mut parts = rest.splitn(2, ':');
-                                    if let (Some(post_id), Some(parent_id)) = (parts.next(), parts.next()) {
+                                    if let (Some(post_id), Some(parent_id)) =
+                                        (parts.next(), parts.next())
+                                    {
                                         return Self::begin_comment_replies(
-                                            host, state, request_id, post_id, parent_id, page.as_deref(),
+                                            host,
+                                            state,
+                                            request_id,
+                                            post_id,
+                                            parent_id,
+                                            page.as_deref(),
                                         );
                                     }
                                 }
@@ -390,26 +405,33 @@ impl Plugin {
                                 }
                             }
                             if folder_id.is_none() {
-                                let category_selection = filters
-                                    .get(feed::FEED_TAB_FILTER_ID)
-                                    .map(String::as_str);
+                                let category_selection =
+                                    filters.get(feed::FEED_TAB_FILTER_ID).map(String::as_str);
                                 // Refresh is an option in 分类. Preserve the active category
                                 // when that action is selected instead of treating it as a feed tab.
-                                let selected_tab = if category_selection == Some(feed::REFRESH_ACTION_ID) {
-                                    state
-                                        .feed_tab
-                                        .as_deref()
-                                        .map(|tab| feed::normalize_feed_tab(Some(tab)))
-                                        .unwrap_or("推荐")
-                                } else {
-                                    feed::normalize_feed_tab(category_selection.or(state.feed_tab.as_deref()))
-                                };
+                                let selected_tab =
+                                    if category_selection == Some(feed::REFRESH_ACTION_ID) {
+                                        state
+                                            .feed_tab
+                                            .as_deref()
+                                            .map(|tab| feed::normalize_feed_tab(Some(tab)))
+                                            .unwrap_or("推荐")
+                                    } else {
+                                        feed::normalize_feed_tab(
+                                            category_selection.or(state.feed_tab.as_deref()),
+                                        )
+                                    };
                                 if category_selection == Some(feed::REFRESH_ACTION_ID) {
                                     reset_recommendation_session(state);
                                     state.feed_tab = Some(selected_tab.to_owned());
                                     return match feed::recommend_page_request(None) {
                                         Ok((direction, next_cursor)) => Self::begin_feed_browse(
-                                            host, state, request_id, direction, next_cursor, None,
+                                            host,
+                                            state,
+                                            request_id,
+                                            direction,
+                                            next_cursor,
+                                            None,
                                         ),
                                         Err(message) => Ok(vec![source_error(
                                             request_id,
@@ -421,15 +443,22 @@ impl Plugin {
                                 }
                                 match filters.get(feed::PERSONAL_FILTER_ID).map(String::as_str) {
                                     Some(feed::ACCOUNT_ACTION_ID) => {
-                                        let page = state.recommendation_page.clone().unwrap_or_else(|| {
-                                            feed::build_feed_page(
-                                                Vec::new(),
-                                                state.feed_cursor.clone().unwrap_or_else(|| "down:1".to_owned()),
-                                                None,
-                                                state.account_logged_in,
-                                                selected_tab,
-                                            ).0
-                                        });
+                                        let page = state
+                                            .recommendation_page
+                                            .clone()
+                                            .unwrap_or_else(|| {
+                                                feed::build_feed_page(
+                                                    Vec::new(),
+                                                    state
+                                                        .feed_cursor
+                                                        .clone()
+                                                        .unwrap_or_else(|| "down:1".to_owned()),
+                                                    None,
+                                                    state.account_logged_in,
+                                                    selected_tab,
+                                                )
+                                                .0
+                                            });
                                         return Ok(vec![
                                             HostCommand::ProvideSourcePage {
                                                 request_id,
@@ -446,8 +475,12 @@ impl Plugin {
                                     }
                                     Some("favorites") => {
                                         return Self::begin_personal_list(
-                                            host, state, request_id, ActivityKind::Favorites,
-                                            feed::FAVORITES_FOLDER_ID.to_owned(), "收藏",
+                                            host,
+                                            state,
+                                            request_id,
+                                            ActivityKind::Favorites,
+                                            feed::FAVORITES_FOLDER_ID.to_owned(),
+                                            "收藏",
                                             page.as_deref(),
                                         );
                                     }
@@ -456,8 +489,12 @@ impl Plugin {
                                     }
                                     Some("mark_eye") => {
                                         return Self::begin_personal_list(
-                                            host, state, request_id, ActivityKind::MarkEye,
-                                            feed::MARK_EYE_FOLDER_ID.to_owned(), "插眼",
+                                            host,
+                                            state,
+                                            request_id,
+                                            ActivityKind::MarkEye,
+                                            feed::MARK_EYE_FOLDER_ID.to_owned(),
+                                            "插眼",
                                             page.as_deref(),
                                         );
                                     }
@@ -808,7 +845,15 @@ impl Plugin {
                 &tab,
             );
         }
-        Self::begin_recommend_feed(host, state, request_id, direction, next_cursor, folder_id, &tab)
+        Self::begin_recommend_feed(
+            host,
+            state,
+            request_id,
+            direction,
+            next_cursor,
+            folder_id,
+            &tab,
+        )
     }
 
     fn begin_guest_register<H: Host>(
@@ -1254,7 +1299,9 @@ impl Plugin {
                 update_comment_preview_label(&mut batch.page, &post_id, preview);
             }
         }
-        if let (Some(preview), Some(page)) = (preview.as_deref(), state.recommendation_page.as_mut()) {
+        if let (Some(preview), Some(page)) =
+            (preview.as_deref(), state.recommendation_page.as_mut())
+        {
             update_comment_preview_label(page, &post_id, preview);
         }
         Self::launch_comment_previews(host, state)
@@ -1293,37 +1340,58 @@ impl Plugin {
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         let post_id_num = match post_id.parse::<u64>() {
             Ok(id) if id > 0 => id,
-            _ => return Ok(vec![source_error(
-                request_id, "评论列表的帖子 ID 无效", SourceErrorKind::Config, None,
-            )]),
+            _ => {
+                return Ok(vec![source_error(
+                    request_id,
+                    "评论列表的帖子 ID 无效",
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            }
         };
         let Some(guest) = state.guest.as_ref().cloned() else {
             return Ok(vec![source_error(
-                request_id, "皮皮搞笑会话尚未建立，请先打开推荐列表", SourceErrorKind::Network, None,
+                request_id,
+                "皮皮搞笑会话尚未建立，请先打开推荐列表",
+                SourceErrorKind::Network,
+                None,
             )]);
         };
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
                 Ok(session) => state.crypto = Some(session),
-                Err(error) => return Ok(vec![source_error(
-                    request_id, format!("初始化皮皮搞笑加密会话失败：{error:?}"),
-                    SourceErrorKind::Network, None,
-                )]),
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("初始化皮皮搞笑加密会话失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
             }
         }
         let timestamp = match feed::timestamp_ms(host) {
             Ok(value) => value,
-            Err(error) => return Ok(vec![source_error(
-                request_id, format!("读取 Iris 系统时间失败：{error:?}"),
-                SourceErrorKind::Network, None,
-            )]),
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取 Iris 系统时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
         };
         let cursor: Value = match requested_cursor.filter(|v| !v.is_empty()) {
             Some(raw) => match iris_plugin_sdk::serde_json::from_str(raw) {
                 Ok(value) => value,
-                Err(_) => return Ok(vec![source_error(
-                    request_id, "评论列表分页游标无效", SourceErrorKind::Config, None,
-                )]),
+                Err(_) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        "评论列表分页游标无效",
+                        SourceErrorKind::Config,
+                        None,
+                    )]);
+                }
             },
             None => json!({}),
         };
@@ -1351,8 +1419,16 @@ impl Plugin {
         });
         let body = feed::activity_request_body(&guest, timestamp, fields);
         Self::begin_encrypted_http(
-            host, state, request_id, &format!("{}/review/reviewsV2", feed::API_BASE),
-            body, PendingKind::Comments { post_id: post_id.to_owned(), page_index }, guest.mid,
+            host,
+            state,
+            request_id,
+            &format!("{}/review/reviewsV2", feed::API_BASE),
+            body,
+            PendingKind::Comments {
+                post_id: post_id.to_owned(),
+                page_index,
+            },
+            guest.mid,
         )
     }
 
@@ -1366,29 +1442,69 @@ impl Plugin {
     ) -> Result<Vec<HostCommand>, ErrorCode> {
         let post_id_num = match post_id.parse::<u64>() {
             Ok(id) if id > 0 => id,
-            _ => return Ok(vec![source_error(request_id, "评论所属帖子 ID 无效", SourceErrorKind::Config, None)]),
+            _ => {
+                return Ok(vec![source_error(
+                    request_id,
+                    "评论所属帖子 ID 无效",
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            }
         };
         let parent_id_num = match parent_comment_id.parse::<u64>() {
             Ok(id) if id > 0 => id,
-            _ => return Ok(vec![source_error(request_id, "评论 ID 无效", SourceErrorKind::Config, None)]),
+            _ => {
+                return Ok(vec![source_error(
+                    request_id,
+                    "评论 ID 无效",
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            }
         };
         let Some(guest) = state.guest.as_ref().cloned() else {
-            return Ok(vec![source_error(request_id, "皮皮搞笑会话尚未建立，请先打开推荐列表", SourceErrorKind::Network, None)]);
+            return Ok(vec![source_error(
+                request_id,
+                "皮皮搞笑会话尚未建立，请先打开推荐列表",
+                SourceErrorKind::Network,
+                None,
+            )]);
         };
         if state.crypto.is_none() {
             match crypto::CryptoSession::new(host) {
                 Ok(session) => state.crypto = Some(session),
-                Err(error) => return Ok(vec![source_error(request_id, format!("初始化皮皮搞笑加密会话失败：{error:?}"), SourceErrorKind::Network, None)]),
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("初始化皮皮搞笑加密会话失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
             }
         }
         let timestamp = match feed::timestamp_ms(host) {
             Ok(value) => value,
-            Err(error) => return Ok(vec![source_error(request_id, format!("读取 Iris 系统时间失败：{error:?}"), SourceErrorKind::Network, None)]),
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取 Iris 系统时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
         };
         let cursor: Value = match requested_cursor.filter(|v| !v.is_empty()) {
             Some(raw) => match iris_plugin_sdk::serde_json::from_str(raw) {
                 Ok(value) => value,
-                Err(_) => return Ok(vec![source_error(request_id, "评论回复分页游标无效", SourceErrorKind::Config, None)]),
+                Err(_) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        "评论回复分页游标无效",
+                        SourceErrorKind::Config,
+                        None,
+                    )]);
+                }
             },
             None => json!({}),
         };
@@ -1397,10 +1513,17 @@ impl Plugin {
         let fields = comments::flat_sub_reviews_fields(post_id_num, parent_id_num, next_cb);
         let body = feed::activity_request_body(&guest, timestamp, fields);
         Self::begin_encrypted_http(
-            host, state, request_id, &format!("{}/review/flat_sub_reviews", feed::API_BASE),
-            body, PendingKind::CommentReplies {
-                post_id: post_id.to_owned(), parent_comment_id: parent_comment_id.to_owned(), page_index,
-            }, guest.mid,
+            host,
+            state,
+            request_id,
+            &format!("{}/review/flat_sub_reviews", feed::API_BASE),
+            body,
+            PendingKind::CommentReplies {
+                post_id: post_id.to_owned(),
+                parent_comment_id: parent_comment_id.to_owned(),
+                page_index,
+            },
+            guest.mid,
         )
     }
 
@@ -1650,9 +1773,7 @@ impl Plugin {
         let mut commands = match completed::<StoreWrite>(result) {
             Ok(write) if write.stored => Vec::new(),
             Ok(_) => vec![ui::toast("Iris 未能保存皮皮搞笑播放历史")],
-            Err(error) => vec![ui::toast(format!(
-                "保存皮皮搞笑播放历史失败：{error:?}"
-            ))],
+            Err(error) => vec![ui::toast(format!("保存皮皮搞笑播放历史失败：{error:?}"))],
         };
 
         // Coalesce multiple rapid playback updates into a final write containing
@@ -1733,10 +1854,7 @@ impl Plugin {
         }
     }
 
-    fn persist_play_history(
-        host: &mut impl Host,
-        state: &mut WindowState,
-    ) -> Vec<HostCommand> {
+    fn persist_play_history(host: &mut impl Host, state: &mut WindowState) -> Vec<HostCommand> {
         if state
             .history_pending
             .values()
@@ -1761,9 +1879,7 @@ impl Plugin {
                 );
                 Vec::new()
             }
-            Err(error) => vec![ui::toast(format!(
-                "保存皮皮搞笑播放历史失败：{error:?}"
-            ))],
+            Err(error) => vec![ui::toast(format!("保存皮皮搞笑播放历史失败：{error:?}"))],
         }
     }
 
@@ -1967,7 +2083,9 @@ impl Plugin {
                     if !(200..300).contains(&status) {
                         host.close(stream_handle);
                         return Self::pending_failed(
-                            host, state, pending,
+                            host,
+                            state,
+                            pending,
                             format!("皮皮搞笑接口返回 HTTP {status}"),
                             SourceErrorKind::Network,
                         );
@@ -1984,7 +2102,9 @@ impl Plugin {
                         Err(error) => {
                             host.close(stream_handle);
                             Self::pending_failed(
-                                host, state, pending,
+                                host,
+                                state,
+                                pending,
                                 format!("启动皮皮搞笑响应读取失败：{error:?}"),
                                 SourceErrorKind::Network,
                             )
@@ -1994,13 +2114,17 @@ impl Plugin {
                 Ok(HttpResult::Upload { stream_handle, .. }) => {
                     host.close(stream_handle);
                     Self::pending_failed(
-                        host, state, pending,
+                        host,
+                        state,
+                        pending,
                         "皮皮搞笑接口没有返回响应",
                         SourceErrorKind::Network,
                     )
                 }
                 Err(error) => Self::pending_failed(
-                    host, state, pending,
+                    host,
+                    state,
+                    pending,
                     format!("读取皮皮搞笑接口响应失败：{error}"),
                     SourceErrorKind::Network,
                 ),
@@ -2015,7 +2139,9 @@ impl Plugin {
                                 host.close(stream);
                             }
                             return Self::pending_failed(
-                                host, state, pending,
+                                host,
+                                state,
+                                pending,
                                 format!("读取皮皮搞笑响应数据失败：{error:?}"),
                                 SourceErrorKind::Network,
                             );
@@ -2026,7 +2152,9 @@ impl Plugin {
                             host.close(stream);
                         }
                         return Self::pending_failed(
-                            host, state, pending,
+                            host,
+                            state,
+                            pending,
                             "皮皮搞笑返回内容过大，已停止读取",
                             SourceErrorKind::Network,
                         );
@@ -2050,7 +2178,9 @@ impl Plugin {
                         Err(error) => {
                             host.close(stream);
                             Self::pending_failed(
-                                host, state, pending,
+                                host,
+                                state,
+                                pending,
                                 format!("继续读取皮皮搞笑响应失败：{error:?}"),
                                 SourceErrorKind::Network,
                             )
@@ -2062,7 +2192,9 @@ impl Plugin {
                         host.close(stream);
                     }
                     Self::pending_failed(
-                        host, state, pending,
+                        host,
+                        state,
+                        pending,
                         format!("读取帖子数据失败：{error}"),
                         SourceErrorKind::Network,
                     )
@@ -2207,7 +2339,11 @@ impl Plugin {
                 };
                 let preview_posts = posts
                     .iter()
-                    .filter(|post| post.media.iter().any(|media| media.kind == parser::MediaKind::Video))
+                    .filter(|post| {
+                        post.media
+                            .iter()
+                            .any(|media| media.kind == parser::MediaKind::Video)
+                    })
                     .map(|post| post.id.clone())
                     .collect::<BTreeSet<_>>()
                     .into_iter()
@@ -2229,8 +2365,11 @@ impl Plugin {
                         .take()
                         .filter(|cached| cached.folder_id.is_none() && cached.title == page.title)
                         .unwrap_or_else(|| page.clone());
-                    let mut seen: BTreeSet<String> =
-                        snapshot.entries.iter().map(|entry| entry.id.clone()).collect();
+                    let mut seen: BTreeSet<String> = snapshot
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id.clone())
+                        .collect();
                     for entry in &page.entries {
                         if seen.insert(entry.id.clone()) {
                             snapshot.entries.push(entry.clone());
@@ -2259,47 +2398,74 @@ impl Plugin {
                     preview_posts,
                 )
             }
-            PendingKind::CommentPreview { batch_id, post_id } => {
-                Self::finish_comment_preview(
-                    host,
-                    state,
-                    batch_id,
-                    post_id,
-                    first_comment_preview(&value),
-                )
-            }
-            PendingKind::Comments { post_id, page_index } => {
+            PendingKind::CommentPreview { batch_id, post_id } => Self::finish_comment_preview(
+                host,
+                state,
+                batch_id,
+                post_id,
+                first_comment_preview(&value),
+            ),
+            PendingKind::Comments {
+                post_id,
+                page_index,
+            } => {
                 let comments = match parser::parse_review_response(&value) {
                     Ok(page) => page,
-                    Err(message) => return Ok(vec![pending_error(
-                        pending.request_id, false, message, SourceErrorKind::NotFound,
-                    )]),
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
                 };
                 let (page, cached) = build_comments_page(&post_id, page_index, comments);
-                for (entry_id, media) in cached { state.feed_media.insert(entry_id, media); }
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
+                }
                 while state.feed_media.len() > 512 {
-                    let Some(oldest) = state.feed_media.keys().next().cloned() else { break; };
+                    let Some(oldest) = state.feed_media.keys().next().cloned() else {
+                        break;
+                    };
                     state.feed_media.remove(&oldest);
                 }
-                Ok(vec![HostCommand::ProvideSourcePage { request_id: pending.request_id, page: Box::new(page) }])
+                Ok(vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id,
+                    page: Box::new(page),
+                }])
             }
-            PendingKind::CommentReplies { post_id, parent_comment_id, page_index } => {
+            PendingKind::CommentReplies {
+                post_id,
+                parent_comment_id,
+                page_index,
+            } => {
                 let replies = match parser::parse_flat_sub_reviews_response(&value) {
                     Ok(page) => page,
-                    Err(message) => return Ok(vec![pending_error(pending.request_id, false, message, SourceErrorKind::NotFound)]),
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
                 };
-                let (page, cached) = build_comment_replies_page(
-                    &post_id,
-                    &parent_comment_id,
-                    page_index,
-                    replies,
-                );
-                for (entry_id, media) in cached { state.feed_media.insert(entry_id, media); }
+                let (page, cached) =
+                    build_comment_replies_page(&post_id, &parent_comment_id, page_index, replies);
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
+                }
                 while state.feed_media.len() > 512 {
-                    let Some(oldest) = state.feed_media.keys().next().cloned() else { break; };
+                    let Some(oldest) = state.feed_media.keys().next().cloned() else {
+                        break;
+                    };
                     state.feed_media.remove(&oldest);
                 }
-                Ok(vec![HostCommand::ProvideSourcePage { request_id: pending.request_id, page: Box::new(page) }])
+                Ok(vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id,
+                    page: Box::new(page),
+                }])
             }
             PendingKind::PersonalList {
                 kind,
@@ -2530,7 +2696,9 @@ fn build_comments_page(
     let mut entries = Vec::new();
     let mut cached = Vec::new();
     for comment in comments.comments {
-        let author = comment.author.as_deref()
+        let author = comment
+            .author
+            .as_deref()
             .map(|value| parser::sanitize_source_text(value, 128, true))
             .filter(|value| !value.is_empty());
         let text = parser::sanitize_source_text(&comment.text, 700, false);
@@ -2538,8 +2706,16 @@ fn build_comments_page(
             playback_id: None,
             details: None,
             id: format!("comment:{post_id}:{}", comment.id),
-            name: author.as_ref().map(|name| format!("{name}：{}", if text.is_empty() { "评论" } else { &text }))
-                .unwrap_or_else(|| if text.is_empty() { format!("评论 {}", comment.id) } else { text.clone() }),
+            name: author
+                .as_ref()
+                .map(|name| format!("{name}：{}", if text.is_empty() { "评论" } else { &text }))
+                .unwrap_or_else(|| {
+                    if text.is_empty() {
+                        format!("评论 {}", comment.id)
+                    } else {
+                        text.clone()
+                    }
+                }),
             kind: SourceEntryKind::Folder,
             size: None,
             modified_secs: None,
@@ -2552,21 +2728,33 @@ fn build_comments_page(
             } else {
                 "评论".to_owned()
             }),
-            description: (!text.is_empty()).then(|| parser::sanitize_source_text(&text, 500, false)),
+            description: (!text.is_empty())
+                .then(|| parser::sanitize_source_text(&text, 500, false)),
             watched_ratio: None,
             actions: Vec::new(),
             playable_folder: false,
         });
         for (index, media) in comment.media.iter().enumerate() {
-            let entry_id = format!("comment-media:{post_id}:{}:{}:{index}", comment.id, media.id);
+            let entry_id = format!(
+                "comment-media:{post_id}:{}:{}:{index}",
+                comment.id, media.id
+            );
             let kind = match media.kind {
                 parser::MediaKind::Video => SourceEntryKind::Video,
                 parser::MediaKind::Image => SourceEntryKind::Photo,
             };
             let media_title = if text.is_empty() {
-                format!("{} · 评论媒体 {}", author.as_deref().unwrap_or("皮友"), index + 1)
+                format!(
+                    "{} · 评论媒体 {}",
+                    author.as_deref().unwrap_or("皮友"),
+                    index + 1
+                )
             } else {
-                format!("{} · {}", author.as_deref().unwrap_or("皮友"), parser::sanitize_source_text(&text, 300, true))
+                format!(
+                    "{} · {}",
+                    author.as_deref().unwrap_or("皮友"),
+                    parser::sanitize_source_text(&text, 300, true)
+                )
             };
             entries.push(SourceEntry {
                 playback_id: None,
@@ -2588,8 +2776,16 @@ fn build_comments_page(
                     headers: vec![("Referer".into(), referer.clone())],
                     origin_grant: None,
                 }),
-                badge: Some(if media.kind == parser::MediaKind::Video { "评论视频" } else { "评论图片" }.to_owned()),
-                description: (!text.is_empty()).then(|| parser::sanitize_source_text(&text, 500, false)),
+                badge: Some(
+                    if media.kind == parser::MediaKind::Video {
+                        "评论视频"
+                    } else {
+                        "评论图片"
+                    }
+                    .to_owned(),
+                ),
+                description: (!text.is_empty())
+                    .then(|| parser::sanitize_source_text(&text, 500, false)),
                 watched_ratio: None,
                 actions: if media.kind == parser::MediaKind::Video {
                     vec![
@@ -2604,27 +2800,36 @@ fn build_comments_page(
                             icon: Some("link".to_owned()),
                         },
                     ]
-                } else { Vec::new() },
+                } else {
+                    Vec::new()
+                },
                 playable_folder: false,
             });
-            cached.push((entry_id, feed::FeedMedia {
-                post_id: post_id.to_owned(),
-                media_id: format!("comment-{}-{}", comment.id, media.id),
-                index,
-                url: media.url.clone(),
-                cover: media.cover.clone(),
-                title: media_title,
-                description: text.clone(),
-                author: author.clone(),
-                kind: media.kind,
-                referer: referer.clone(),
-            }));
+            cached.push((
+                entry_id,
+                feed::FeedMedia {
+                    post_id: post_id.to_owned(),
+                    media_id: format!("comment-{}-{}", comment.id, media.id),
+                    index,
+                    url: media.url.clone(),
+                    cover: media.cover.clone(),
+                    title: media_title,
+                    description: text.clone(),
+                    author: author.clone(),
+                    kind: media.kind,
+                    referer: referer.clone(),
+                },
+            ));
         }
     }
     let next_page = if comments.has_more {
-        comments.next_cursor.as_deref().filter(|cursor| !cursor.is_empty()).map(|cursor| {
-            json!({"page": page_index.saturating_add(1), "next_cb": cursor}).to_string()
-        })
+        comments
+            .next_cursor
+            .as_deref()
+            .filter(|cursor| !cursor.is_empty())
+            .map(|cursor| {
+                json!({"page": page_index.saturating_add(1), "next_cb": cursor}).to_string()
+            })
     } else {
         None
     };
@@ -2993,12 +3198,12 @@ iris_plugin_sdk::export_typed_plugin!(Plugin, |plugin, event| {
 
 #[cfg(test)]
 mod tests {
-    use crate::parser;
     use super::{
         build_prompt_page, build_prompt_page_with_hint, build_share_page, canonical_referer,
         share_request_body,
     };
     use crate::feed;
+    use crate::parser;
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use iris_plugin_sdk::{
         api::SourceEntryKind,
@@ -3034,7 +3239,10 @@ mod tests {
         assert_eq!(video.actions[1].id, feed::SHARE_POST_ACTION_ID);
         assert_eq!(cached.len(), 1);
         assert_eq!(cached[0].0, video.id);
-        assert_eq!(cached[0].1.url, "https://video03.szsttkj.com/comment/81001.mp4");
+        assert_eq!(
+            cached[0].1.url,
+            "https://video03.szsttkj.com/comment/81001.mp4"
+        );
         assert_eq!(cached[0].1.referer, "https://h5.ippzone.com/pp/post/12345");
     }
 
@@ -3062,7 +3270,13 @@ mod tests {
         assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0].id, "comment:12345:71020");
         assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
-        assert!(page.entries[0].badge.as_deref().unwrap().contains("4 条回复"));
+        assert!(
+            page.entries[0]
+                .badge
+                .as_deref()
+                .unwrap()
+                .contains("4 条回复")
+        );
     }
 
     #[test]
@@ -3229,7 +3443,10 @@ mod tests {
                 },
             )
             .unwrap();
-            assert!(!commands.is_empty(), "a history read failure should be visible");
+            assert!(
+                !commands.is_empty(),
+                "a history read failure should be visible"
+            );
             assert!(!state.history_loaded, "failed reads must remain retryable");
             assert_eq!(state.play_history.len(), 1);
             assert!(
@@ -3391,10 +3608,13 @@ mod tests {
         );
         assert!(commands.is_empty());
         let (preview_op, preview_task) = host.pop();
-        assert!(matches!(preview_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2")));
+        assert!(
+            matches!(preview_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2"))
+        );
         let first_comment_json = r#"{"ret":1,"data":{"list":[
             {"id":555,"review":"这条评论值得一看","mname":"评论皮友","subreviewcnt":0,"imgs":[]}
-        ],"more":0,"next_cb":""}}"#.as_bytes();
+        ],"more":0,"next_cb":""}}"#
+            .as_bytes();
         let commands = complete_response(
             &mut plugin,
             &mut host,
@@ -3462,7 +3682,11 @@ mod tests {
             folder_id: None,
             page: None,
             query: None,
-            filters: [(feed::PERSONAL_FILTER_ID.to_owned(), feed::ACCOUNT_ACTION_ID.to_owned())].into(),
+            filters: [(
+                feed::PERSONAL_FILTER_ID.to_owned(),
+                feed::ACCOUNT_ACTION_ID.to_owned(),
+            )]
+            .into(),
         };
         let account_commands = dispatch_event(
             &mut plugin,
@@ -3492,7 +3716,9 @@ mod tests {
         );
         assert!(commands.is_empty());
         let (_, comment_task) = host.pop();
-        assert!(matches!(comment_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2")));
+        assert!(
+            matches!(comment_task, Task::HttpStart { url, .. } if url.contains("/review/reviewsV2"))
+        );
 
         let return_to_root = HostEvent::SourceBrowse {
             request_id: Id(151),
@@ -3520,8 +3746,11 @@ mod tests {
             entry_id: "feed:123:9001:0".to_owned(),
             action_id: feed::SHARE_VIDEO_ACTION_ID.to_owned(),
         };
-        let share_commands =
-            dispatch_event(&mut plugin, &mut host, scoped(window, generation, share_video));
+        let share_commands = dispatch_event(
+            &mut plugin,
+            &mut host,
+            scoped(window, generation, share_video),
+        );
         assert!(matches!(
             share_commands.first(),
             Some(HostCommand::CopyToClipboard { text })
@@ -3581,11 +3810,7 @@ mod tests {
         let window_id = Id(window);
         {
             let state = plugin.windows.get_mut(&window_id).unwrap();
-            let media = state
-                .feed_media
-                .get("feed:123:9001:0")
-                .cloned()
-                .unwrap();
+            let media = state.feed_media.get("feed:123:9001:0").cloned().unwrap();
             state
                 .feed_media
                 .insert("asset:123:42:9001:0".to_owned(), media);
@@ -3674,7 +3899,11 @@ mod tests {
             folder_id: None,
             page: None,
             query: None,
-            filters: [(feed::FEED_TAB_FILTER_ID.to_owned(), feed::REFRESH_ACTION_ID.to_owned())].into(),
+            filters: [(
+                feed::FEED_TAB_FILTER_ID.to_owned(),
+                feed::REFRESH_ACTION_ID.to_owned(),
+            )]
+            .into(),
         };
         let commands = dispatch_event(
             &mut plugin,
@@ -3833,7 +4062,10 @@ mod tests {
         }
         assert_eq!(page.entries[2].id, "asset:123:42:9003:2");
         assert_eq!(
-            state.feed_media.get("asset:123:42:9001:0").map(|media| media.url.as_str()),
+            state
+                .feed_media
+                .get("asset:123:42:9001:0")
+                .map(|media| media.url.as_str()),
             Some("https://cdn.ippzone.com/video/test.mp4")
         );
     }
@@ -4025,9 +4257,13 @@ mod tests {
         let (page, _) = super::build_comments_page("123456", 0, comments);
         for entry in &page.entries {
             if let Some(description) = entry.description.as_ref() {
-                assert!(description.len() <= 512, "{}: {} bytes", entry.id, description.len());
+                assert!(
+                    description.len() <= 512,
+                    "{}: {} bytes",
+                    entry.id,
+                    description.len()
+                );
             }
         }
     }
-
 }
