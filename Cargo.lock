@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "iris-api"
-version = "0.0.9"
+version = "0.8.0"
 source = "git+https://github.com/ecco2005/iris?rev=3fbe5a976d407022c2626001e5cfd01066415c7a#3fbe5a976d407022c2626001e5cfd01066415c7a"
 dependencies = [
  "serde",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "iris-base"
-version = "0.0.67"
+version = "0.0.61"
 source = "git+https://github.com/ecco2005/iris?rev=3fbe5a976d407022c2626001e5cfd01066415c7a#3fbe5a976d407022c2626001e5cfd01066415c7a"
 dependencies = [
  "anyhow",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "iris-plugin-sdk"
-version = "0.0.9"
+version = "0.8.0"
 source = "git+https://github.com/ecco2005/iris?rev=3fbe5a976d407022c2626001e5cfd01066415c7a#3fbe5a976d407022c2626001e5cfd01066415c7a"
 dependencies = [
  "iris-api",
