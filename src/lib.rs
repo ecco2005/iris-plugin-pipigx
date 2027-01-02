@@ -155,6 +155,10 @@ enum PendingKind {
         batch_id: Id,
         post_id: String,
     },
+    FavoriteMutation {
+        added: bool,
+        post_id: String,
+    },
     CopyImage,
 }
 
@@ -211,6 +215,31 @@ impl Plugin {
                         ..
                     } if source_id == feed::SOURCE_ID && action_id == feed::ACCOUNT_ACTION_ID => {
                         Ok(vec![Self::account_modal(state)])
+                    }
+                    HostEvent::SourceEntryAction {
+                        source_id,
+                        action_id,
+                        entry_id,
+                        ..
+                    } if source_id == feed::SOURCE_ID
+                        && (action_id == feed::FAVORITE_ACTION_ID
+                            || action_id == feed::UNFAVORITE_ACTION_ID) =>
+                    {
+                        let Some(media) = state.feed_media.get(&entry_id).cloned() else {
+                            return Ok(vec![ui::toast("收藏操作已失效，请刷新列表后重试")]);
+                        };
+                        if !state.account_logged_in {
+                            return Ok(vec![
+                                ui::toast("收藏需要登录皮皮搞笑账号，登录后可与手机 App 同步"),
+                                Self::account_modal(state),
+                            ]);
+                        }
+                        Self::begin_favorite_mutation(
+                            host,
+                            state,
+                            &media.post_id,
+                            action_id == feed::FAVORITE_ACTION_ID,
+                        )
                     }
                     HostEvent::SourceEntryAction {
                         source_id,
@@ -1338,6 +1367,13 @@ impl Plugin {
         if matches!(&pending.kind, PendingKind::CopyImage) {
             return Ok(vec![ui::toast(format!("复制图片失败：{}", message.into()))]);
         }
+        if let PendingKind::FavoriteMutation { added, .. } = &pending.kind {
+            return Ok(vec![ui::toast(format!(
+                "{}失败：{}",
+                if *added { "收藏" } else { "取消收藏" },
+                message.into()
+            ))]);
+        }
         if let PendingKind::CommentPreview { batch_id, post_id } = &pending.kind {
             return Self::finish_comment_preview(
                 host,
@@ -1353,6 +1389,60 @@ impl Plugin {
             message,
             kind,
         )])
+    }
+
+    fn begin_favorite_mutation<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        post_id: &str,
+        added: bool,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if !state.account_logged_in {
+            return Ok(vec![
+                ui::toast("收藏需要先登录皮皮搞笑账号"),
+                Self::account_modal(state),
+            ]);
+        }
+        let post_id_num = match post_id.parse::<u64>() {
+            Ok(id) if id > 0 => id,
+            _ => return Ok(vec![ui::toast("收藏失败：帖子 ID 无效")]),
+        };
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![ui::toast("皮皮搞笑登录会话已失效，请重新登录")]);
+        };
+        if state.crypto.is_none() {
+            match crypto::CryptoSession::new(host) {
+                Ok(session) => state.crypto = Some(session),
+                Err(error) => {
+                    return Ok(vec![ui::toast(format!("初始化收藏加密会话失败：{error:?}"))]);
+                }
+            }
+        }
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(vec![ui::toast(format!("读取收藏请求时间失败：{error:?}"))]);
+            }
+        };
+        let fields = if added {
+            feed::favorite_add_request_fields(post_id_num)
+        } else {
+            feed::favorite_remove_request_fields(post_id_num)
+        };
+        let body = feed::activity_request_body(&guest, timestamp, fields);
+        let endpoint = if added { "add" } else { "remove" };
+        Self::begin_encrypted_http(
+            host,
+            state,
+            Id(0),
+            &format!("{}/favorites/post/{endpoint}", feed::API_BASE),
+            body,
+            PendingKind::FavoriteMutation {
+                added,
+                post_id: post_id.to_owned(),
+            },
+            guest.mid,
+        )
     }
 
     fn begin_comments_browse<H: Host>(
@@ -2310,6 +2400,7 @@ impl Plugin {
                 | PendingKind::Comments { .. }
                 | PendingKind::CommentReplies { .. }
                 | PendingKind::CommentPreview { .. }
+                | PendingKind::FavoriteMutation { .. }
         );
         let response_bytes = if encrypted {
             let content_type =
@@ -2353,6 +2444,37 @@ impl Plugin {
         };
 
         match pending.kind {
+            PendingKind::FavoriteMutation { added, post_id } => {
+                let failed = value
+                    .get("ret")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|ret| ret != 1)
+                    || value.get("success").and_then(Value::as_bool) == Some(false);
+                if failed {
+                    let message = value
+                        .get("msg")
+                        .or_else(|| value.get("message"))
+                        .and_then(Value::as_str)
+                        .map(|text| parser::sanitize_source_text(text, 512, false))
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| "服务器未确认收藏状态".to_owned());
+                    return Ok(vec![ui::toast(format!(
+                        "{}失败：{message}",
+                        if added { "收藏" } else { "取消收藏" }
+                    ))]);
+                }
+                let _ = post_id;
+                Ok(vec![
+                    ui::toast(if added {
+                        "已收藏到皮皮搞笑账号，可与手机 App 同步"
+                    } else {
+                        "已从皮皮搞笑收藏中移除"
+                    }),
+                    HostCommand::RefreshSource {
+                        source_id: feed::SOURCE_ID.to_owned(),
+                    },
+                ])
+            }
             PendingKind::GuestRegister {
                 identity,
                 direction,
