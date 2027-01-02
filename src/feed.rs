@@ -551,6 +551,123 @@ fn native_feed_type(tab: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// A server-provided Android NavigatorTag. The APK serializes these fields as
+/// filter, tab_id, title and type; tab_id is retained for identity but is not
+/// part of the /index/recommend request body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavigatorTag {
+    pub tab_id: u64,
+    pub ename: String,
+    pub title: String,
+    pub kind: String,
+}
+
+impl NavigatorTag {
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let ename = object.get("filter")?.as_str()?.trim();
+        let title = object.get("title")?.as_str()?.trim();
+        let kind = object.get("type")?.as_str()?.trim();
+        let tab_id = object
+            .get("tab_id")
+            .and_then(Value::as_u64)
+            .unwrap_or_default();
+        if ename.is_empty() || title.is_empty() || kind.is_empty() {
+            return None;
+        }
+        Some(Self {
+            tab_id,
+            ename: ename.to_owned(),
+            title: title.to_owned(),
+            kind: kind.to_owned(),
+        })
+    }
+
+    pub fn is_waterfall(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("waterfall")
+    }
+}
+
+/// Build the native FragmentRecommendFlow request. Its Retrofit service still
+/// calls /index/recommend; the key differences from the standard home feed are
+/// the dynamic NavigatorTag filter/title, scenes_type=10 and this c_types set.
+/// The returned DTO is RecommendPostListJson (list + next_cb + topic metadata).
+pub fn waterfall_request_body(
+    guest: &GuestIdentity,
+    tag: &NavigatorTag,
+    direction: &str,
+    auto: u8,
+    timestamp: u64,
+) -> Result<String, &'static str> {
+    if !tag.is_waterfall() {
+        return Err("NavigatorTag 类型不是 waterfall");
+    }
+    if tag.ename.trim().is_empty() || tag.title.trim().is_empty() {
+        return Err("waterfall NavigatorTag 缺少 filter/title");
+    }
+    if !matches!(direction, "up" | "down") {
+        return Err("waterfall direction 只允许 up/down");
+    }
+    if auto > 1 {
+        return Err("waterfall auto 参数无效");
+    }
+
+    // Keep the same guest/device identity envelope used by the other feed
+    // requests, while matching the native FragmentRecommendFlow body fields.
+    Ok(json!({
+        "filter": tag.ename,
+        "auto": auto,
+        "tab": tag.title,
+        "direction": direction,
+        "c_types": [1, 101, 103, 104, 211, 213, 111],
+        "audio": 1,
+        "scenes_type": 10,
+        "buss_name": "global_rec",
+        "h_ua": H_UA,
+        "manufacturer": "Google",
+        "h_av": "5.99.425",
+        "h_pipi": "2.99.425",
+        "h_dt": 0,
+        "h_os": 35,
+        "h_app": "zuiyou_lite",
+        "h_model": "Pixel 6",
+        "youth_mode": 0,
+        "h_did": guest.did,
+        "h_nt": 1,
+        "h_m": guest.mid,
+        "h_ch": "none",
+        "h_ts": timestamp,
+        "token": guest.token,
+        "h_abi": "arm64",
+        "android_id": "0123456789abcdef",
+        "from_page": "other",
+        "cur_page": "other"
+    })
+    .to_string())
+}
+
+/// The waterfall model asks for the newest segment with direction=down, then
+/// requests subsequent segments with direction=up. The app uses direction
+/// rather than sending next_cb back to the same endpoint for this fragment.
+pub fn waterfall_page_request(
+    cursor: Option<&str>,
+) -> Result<(&'static str, String), &'static str> {
+    match cursor.filter(|value| !value.is_empty()) {
+        None => Ok(("down", "waterfall:up:1".to_owned())),
+        Some(value) => {
+            let current = value
+                .strip_prefix("waterfall:up:")
+                .and_then(|raw| raw.parse::<u32>().ok())
+                .filter(|page| *page > 0)
+                .ok_or("waterfall 页码游标无效")?;
+            let next = current
+                .checked_add(1)
+                .ok_or("waterfall 页码已超出范围")?;
+            Ok(("up", format!("waterfall:up:{next}")))
+        }
+    }
+}
+
 pub fn recommend_request_body(
     guest: &GuestIdentity,
     session_id: &str,
@@ -675,8 +792,8 @@ pub fn build_feed_page(
                     },
                     EntryActionSpec {
                         id: COMMENTS_ACTION_ID.to_owned(),
-                        label: "评论".to_owned(),
-                        icon: Some("message-circle".to_owned()),
+                        label: "_O".to_owned(),
+                        icon: None,
                     },
                 ],
                 MediaKind::Image => vec![
@@ -1159,6 +1276,74 @@ mod tests {
     }
 
     #[test]
+    fn waterfall_navigator_tag_matches_android_serialized_fields() {
+        let tag = super::NavigatorTag::from_value(&json!({
+            "filter": "creator_channel",
+            "tab_id": 991,
+            "title": "皮友拍",
+            "type": "waterfall"
+        })).unwrap();
+        assert_eq!(tag.tab_id, 991);
+        assert_eq!(tag.ename, "creator_channel");
+        assert_eq!(tag.title, "皮友拍");
+        assert!(tag.is_waterfall());
+        assert!(!super::NavigatorTag::from_value(&json!({
+            "filter": "all",
+            "tab_id": 2,
+            "title": "推荐",
+            "type": "recommend"
+        })).unwrap().is_waterfall());
+    }
+
+    #[test]
+    fn waterfall_request_uses_dynamic_filter_and_native_scene_fields() {
+        let guest = super::GuestIdentity {
+            uuid: "u".into(),
+            did: "d".into(),
+            mid: 123,
+            token: "guest-token".into(),
+            pw: String::new(),
+        };
+        let tag = super::NavigatorTag {
+            tab_id: 991,
+            ename: "creator_channel".into(),
+            title: "皮友拍".into(),
+            kind: "waterfall".into(),
+        };
+        let body: serde_json::Value = serde_json::from_str(
+            &super::waterfall_request_body(&guest, &tag, "down", 0, 1234).unwrap()
+        ).unwrap();
+        assert_eq!(body["filter"], "creator_channel");
+        assert_eq!(body["tab"], "皮友拍");
+        assert_eq!(body["auto"], 0);
+        assert_eq!(body["direction"], "down");
+        assert_eq!(body["scenes_type"], 10);
+        assert_eq!(body["c_types"], json!([1, 101, 103, 104, 211, 213, 111]));
+        assert_eq!(body["h_m"], 123);
+        assert_eq!(body["token"], "guest-token");
+        assert!(body.get("tab_id").is_none(), "Android does not put tab_id in the body");
+        assert!(super::waterfall_request_body(&guest, &tag, "sideways", 0, 1234).is_err());
+        let not_waterfall = super::NavigatorTag {
+            kind: "recommend".into(),
+            ..tag
+        };
+        assert!(super::waterfall_request_body(&guest, &not_waterfall, "down", 0, 1234).is_err());
+    }
+
+    #[test]
+    fn waterfall_pagination_starts_down_then_uses_up_direction() {
+        let (first_direction, first_cursor) = super::waterfall_page_request(None).unwrap();
+        assert_eq!(first_direction, "down");
+        assert_eq!(first_cursor, "waterfall:up:1");
+        let (next_direction, next_cursor) =
+            super::waterfall_page_request(Some(&first_cursor)).unwrap();
+        assert_eq!(next_direction, "up");
+        assert_eq!(next_cursor, "waterfall:up:2");
+        assert_ne!(first_cursor, next_cursor);
+        assert!(super::waterfall_page_request(Some("down")).is_err());
+    }
+
+    #[test]
     fn visible_feed_categories_map_to_native_feed_type_constants() {
         let guest = super::GuestIdentity {
             uuid: "u".into(),
@@ -1552,12 +1737,12 @@ mod tests {
         assert_eq!(page.entries[0].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[0].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
-        assert_eq!(page.entries[0].actions[2].label, "评论");
+        assert_eq!(page.entries[0].actions[2].label, "_O");
         assert_eq!(page.entries[0].actions[3].id, super::FAVORITE_ACTION_ID);
         assert_eq!(page.entries[0].actions[3].label, "收藏");
         assert_eq!(
             page.entries[0].actions[2].icon.as_deref(),
-            Some("message-circle")
+            None
         );
         assert_eq!(page.entries[1].actions.len(), 4);
         assert_eq!(page.entries[1].actions[0].id, super::COPY_IMAGE_ACTION_ID);
