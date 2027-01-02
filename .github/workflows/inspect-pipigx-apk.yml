@@ -358,3 +358,36 @@ jobs:
               grep -nE 'class |@o\(|@SerializedName|tab|filter|bodan|playlist|recommend|load|fetch|request|api' "$file" \
                 | grep -v '@Metadata' | sed -n '1,180p' || true
             done
+
+      - name: Trace featured feed, live route, and playlist screen API bodies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/ui/home/FragmentHome.java" \
+            "$SRC/ui/home/featured/FragmentFeaturedFeed.java" \
+            "$SRC/ui/home/featured/FeaturedSort.java" \
+            "$SRC/ui/recommend/playlist/FragmentPlayList.java" \
+            "$SRC/api/playlist/PlaylistService.java" \
+            "$SRC/data/recommend/playlist/RecommendInfo.java" \
+            "$SRC/data/recommend/playlist/TopTabConfigItem.java" \
+            "$SRC/json/config/HomeTabConfigJson.java" \
+            "$SRC/api/config/ConfigService.java"; do
+            if [ -f "$file" ]; then
+              echo "=== ROUTE SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,520p'
+            fi
+          done
+          echo '=== PLAYLIST AND FEATURED REQUEST BUILDERS ==='
+          grep -RInE 'tab_playlist_v2|loadFeatured|loadPlaylist|PlaylistService|FeaturedFeed|FragmentPlayList|FeaturedSort|NavigatorTag|new NavigatorTag|\.ename|\.type|tab_id|next_cb|offset' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/api/playlist" "$SRC/data/recommend/playlist" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1600p' || true
+          echo '=== DYNAMIC NAV CONFIG AND ROUTE CLASSES ==='
+          find "$SRC" -type f -name '*.java' \
+            | grep -Ei 'HomeTabConfig|NavigatorTag|Featured|PlayList|Playlist' | sort \
+            | while IFS= read -r file; do
+              echo "--- $file ---"
+              grep -nE 'class |enum |@o\(|@SerializedName|tab_playlist_v2|loadFeatured|loadFollowPostList|filter|ename|type|offset|next_cb|tab_id|recommend|featured|bodan|living' "$file" \
+                | grep -v '@Metadata' | sed -n '1,220p' || true
+            done
