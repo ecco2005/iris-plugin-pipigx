@@ -1219,11 +1219,40 @@ mod tests {
         let (page, _) = build_feed_page(vec![post], "down:1".to_owned(), None, false, "推荐");
         assert_eq!(page.entries.len(), 1);
         assert_eq!(page.entries[0].kind, SourceEntryKind::Photo);
-        assert_eq!(page.entries[0].actions.len(), 3);
+        assert_eq!(page.entries[0].actions.len(), 4);
         assert_eq!(page.entries[0].actions[0].id, super::COPY_IMAGE_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "复制图片");
         assert_eq!(page.entries[0].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
+        assert_eq!(page.entries[0].actions[3].id, super::FAVORITE_ACTION_ID);
+        assert_eq!(page.entries[0].actions[3].label, "收藏");
+    }
+
+    #[test]
+    fn favorites_page_rows_use_the_native_unfavorite_action() {
+        let post = ParsedPost {
+            id: "123456".to_owned(),
+            title: "收藏帖子".to_owned(),
+            author: None,
+            text: "收藏内容".to_owned(),
+            media: vec![MediaItem {
+                kind: MediaKind::Video,
+                id: "9001".to_owned(),
+                url: "https://video03.szsttkj.com/a.mp4".to_owned(),
+                cover: None,
+            }],
+        };
+        let (page, _) = build_feed_page(
+            vec![post],
+            "down:1".to_owned(),
+            Some(FAVORITES_FOLDER_ID.to_owned()),
+            true,
+            "推荐",
+        );
+        let actions = &page.entries[0].actions;
+        assert_eq!(actions.len(), 4);
+        assert_eq!(actions[3].id, super::UNFAVORITE_ACTION_ID);
+        assert_eq!(actions[3].label, "取消收藏");
     }
 
     #[test]
