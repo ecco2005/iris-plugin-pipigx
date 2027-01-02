@@ -1996,7 +1996,10 @@ impl Plugin {
             method: "GET".into(),
             url,
             headers: vec![
-                ("Accept".into(), "image/png,image/jpeg,image/webp,*/*;q=0.8".into()),
+                (
+                    "Accept".into(),
+                    "image/png,image/jpeg,image/webp,*/*;q=0.8".into(),
+                ),
                 ("Accept-Encoding".into(), "identity".into()),
                 ("Referer".into(), referer),
                 ("User-Agent".into(), feed::H_UA.into()),
@@ -2260,7 +2263,11 @@ impl Plugin {
         if matches!(&pending.kind, PendingKind::CopyImage) {
             if pending.body.is_empty() {
                 return Self::pending_failed(
-                    host, state, pending, "服务器返回了空图片", SourceErrorKind::Network,
+                    host,
+                    state,
+                    pending,
+                    "服务器返回了空图片",
+                    SourceErrorKind::Network,
                 );
             }
             let image = match host.blob(&pending.body) {
@@ -2468,7 +2475,9 @@ impl Plugin {
                 post_id,
                 first_comment_preview(&value),
             ),
-            PendingKind::CopyImage => unreachable!("image response is handled before JSON decoding"),
+            PendingKind::CopyImage => {
+                unreachable!("image response is handled before JSON decoding")
+            }
             PendingKind::Comments {
                 post_id,
                 page_index,
