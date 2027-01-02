@@ -323,3 +323,38 @@ jobs:
             "$SRC/json" "$SRC/data" --include='*.java' | sed -n '1,360p' || true
       - name: Complete focused source inspection
         run: echo "Focused APK collection inspection completed"
+
+      - name: Inspect native feed channel routing and dynamic nav tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/data/navtag/NavigatorTag.java" \
+            "$SRC/ui/home/FeedTypeConstants.java" \
+            "$SRC/ui/home/FollowPostModel.java" \
+            "$SRC/ui/home/FragmentFollowPost.java" \
+            "$SRC/ui/main/dynamic/Source.java" \
+            "$SRC/ui/main/dynamic/SourceService.java" \
+            "$SRC/ui/recommend/RecommendListModel.java" \
+            "$SRC/api/post/PostListService.java"; do
+            if [ -f "$file" ]; then
+              echo "=== NATIVE ROUTING SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,420p'
+            fi
+          done
+          echo '=== FOLLOW REQUEST BUILDER ==='
+          if [ -f /tmp/pipigx-src/sources/z7/d.java ]; then
+            nl -ba /tmp/pipigx-src/sources/z7/d.java | sed -n '172,242p'
+          fi
+          echo '=== DYNAMIC NAV / CHANNEL TAG HANDLERS ==='
+          grep -RInE 'NavigatorTag|FollowPostModel|FragmentFollowPost|FeedTypeConstants|getEname|getType|ename|tab_id|piyou|皮友拍|living|bodan|attention|loadFollowPostList|loadRecommend' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/data/navtag" "$SRC/ui/main/dynamic" "$SRC/api" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1000p' || true
+          echo '=== PLAYLIST SPECIAL ROUTING FILES ==='
+          find "$SRC/ui/recommend" -type f -name '*.java' \
+            | grep -Ei 'playlist|bodan|tab' | sort | while IFS= read -r file; do
+              echo "--- $file ---"
+              grep -nE 'class |@o\(|@SerializedName|tab|filter|bodan|playlist|recommend|load|fetch|request|api' "$file" \
+                | grep -v '@Metadata' | sed -n '1,180p' || true
+            done
