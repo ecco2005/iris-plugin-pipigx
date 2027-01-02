@@ -821,6 +821,46 @@ pub fn build_feed_page(
 
 /// Build the native playlist catalogue as browsable folder rows. The root
 /// category and personal filters are reused from the normal feed page.
+/// Build a playlist folder's media page while retaining the native next_cb cursor.
+pub fn build_playlist_folder_page(
+    posts: Vec<ParsedPost>,
+    folder_id: String,
+    folder_name: &str,
+    page_index: u32,
+    next_cursor: Option<String>,
+    has_more: bool,
+    account_logged_in: bool,
+) -> (SourcePage, Vec<(String, FeedMedia)>) {
+    let next_page = if has_more {
+        next_cursor
+            .as_deref()
+            .filter(|cursor| !cursor.is_empty())
+            .map(|cursor| {
+                json!({
+                    "page": page_index.saturating_add(1),
+                    "next_cb": cursor
+                })
+                .to_string()
+            })
+    } else {
+        None
+    };
+    let (mut page, cached) = build_feed_page(
+        posts,
+        next_page.clone().unwrap_or_default(),
+        Some(folder_id),
+        account_logged_in,
+        "播单",
+    );
+    page.title = format!("播单 · {}", crate::parser::sanitize_source_text(folder_name, 256, true));
+    page.next_page = next_page;
+    page.breadcrumbs = vec![BreadcrumbItem {
+        folder_id: None,
+        label: "皮皮搞笑 · 播单".to_owned(),
+    }];
+    (page, cached)
+}
+
 pub fn build_playlist_catalog_page(
     folders: Vec<crate::parser::ParsedPlaylistFolder>,
     next_offset: u64,
