@@ -987,8 +987,9 @@ pub fn build_personal_page(
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_ACTION_ID, COMMENTS_ACTION_ID, FAVORITE_ACTION_ID, GuestIdentity,
-        PendingIdentity, REFRESH_ACTION_ID, SHARE_POST_ACTION_ID, build_feed_page,
+        ACCOUNT_ACTION_ID, COMMENTS_ACTION_ID, FAVORITE_ACTION_ID, FAVORITES_FOLDER_ID,
+        GuestIdentity, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, SHARE_POST_ACTION_ID,
+        build_feed_page,
         build_playlist_catalog_page, build_playlist_folder_page, guest_request_body,
         parse_guest_response, recommend_page_request, recommend_request_body,
         playlist_folder_id, playlist_folder_request_fields, parse_playlist_folder_id,
