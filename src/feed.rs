@@ -46,6 +46,7 @@ pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
 pub const FOLLOWING_FOLDER_ID: &str = "__pipigx_my_following__";
 pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
 pub const COMMENTS_FOLDER_PREFIX: &str = "comments:";
+pub const PLAYLIST_FOLDER_PREFIX: &str = "__pipigx_playlist__:";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
 pub const API_BASE: &str = "https://api.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
@@ -156,6 +157,33 @@ pub fn playlist_request_fields(part_id: u64, offset: u64) -> Value {
         "part_id": part_id,
         "offset": offset
     })
+}
+
+/// The Android cloud-video wrapper sends the playlist owner's mid together
+/// with the folder id and opaque next_cb cursor to its landing-page endpoint.
+pub fn playlist_folder_request_fields(mid: u64, fid: u64, next_cb: &str) -> Value {
+    json!({
+        "mid": mid,
+        "fid": fid,
+        "next_cb": next_cb
+    })
+}
+
+/// Playlist folder IDs retain the upstream numeric IDs and the display name.
+pub fn playlist_folder_id(folder: &crate::parser::ParsedPlaylistFolder) -> String {
+    format!(
+        "{PLAYLIST_FOLDER_PREFIX}{}:{}:{}",
+        folder.id, folder.mid, folder.name
+    )
+}
+
+pub fn parse_playlist_folder_id(raw: &str) -> Option<(u64, u64, String)> {
+    let rest = raw.strip_prefix(PLAYLIST_FOLDER_PREFIX)?;
+    let mut fields = rest.splitn(3, ':');
+    let fid = fields.next()?.parse::<u64>().ok()?;
+    let mid = fields.next()?.parse::<u64>().ok()?;
+    let name = fields.next().filter(|name| !name.is_empty()).unwrap_or("播单").to_owned();
+    (fid > 0 && mid > 0).then_some((fid, mid, name))
 }
 
 /// Convert recent Iris playback records to a secret-store-friendly JSON array.
@@ -789,6 +817,58 @@ pub fn build_feed_page(
             .unwrap_or_default(),
     };
     (page, cached)
+}
+
+/// Build the native playlist catalogue as browsable folder rows. The root
+/// category and personal filters are reused from the normal feed page.
+pub fn build_playlist_catalog_page(
+    folders: Vec<crate::parser::ParsedPlaylistFolder>,
+    next_offset: u64,
+    has_more: bool,
+    account_logged_in: bool,
+) -> SourcePage {
+    let (mut page, _) = build_feed_page(
+        Vec::new(),
+        String::new(),
+        None,
+        account_logged_in,
+        "播单",
+    );
+    page.title = "皮皮搞笑 · 播单".to_owned();
+    page.entries = folders
+        .into_iter()
+        .map(|folder| {
+            let thumbnail = folder.cover.as_ref().map(|url| RemoteResource {
+                url: url.clone(),
+                headers: vec![("Referer".into(), "https://h5.ippzone.com/".into())],
+                origin_grant: None,
+            });
+            SourceEntry {
+                playback_id: None,
+                details: None,
+                id: playlist_folder_id(&folder),
+                name: folder.name,
+                kind: SourceEntryKind::Folder,
+                size: None,
+                modified_secs: None,
+                duration: None,
+                subtitle: Some(format!("{} 个内容", folder.item_count)),
+                variants: Vec::new(),
+                thumbnail,
+                badge: Some("播单".to_owned()),
+                description: (!folder.description.is_empty()).then_some(folder.description),
+                watched_ratio: None,
+                actions: Vec::new(),
+                playable_folder: false,
+            }
+        })
+        .collect();
+    page.next_page = if has_more && next_offset > 0 {
+        Some(next_offset.to_string())
+    } else {
+        None
+    };
+    page
 }
 
 fn personal_folder_entry(id: &str, name: &str, subtitle: &str, description: &str) -> SourceEntry {
