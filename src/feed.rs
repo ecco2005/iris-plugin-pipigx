@@ -112,7 +112,9 @@ pub fn favorites_request_body(mid: u64, next_cb: &str) -> String {
     json!({
         "next_cb": next_cb,
         "mid": mid,
-        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+        // Favorite posts use the two post media types only. The broader
+        // eight-type list belongs to the liked-post activity endpoint.
+        "c_types": [1, 2],
         "scenes_type": 4
     })
     .to_string()
@@ -913,7 +915,7 @@ mod tests {
             serde_json::from_str(&super::favorites_request_body(8281720543066, "")).unwrap();
         assert_eq!(body["next_cb"], "");
         assert_eq!(body["mid"], 8281720543066u64);
-        assert_eq!(body["c_types"], json!([1, 2, 111, 101, 103, 104, 107, 108]));
+        assert_eq!(body["c_types"], json!([1, 2]));
         assert_eq!(body["scenes_type"], 4);
         assert_eq!(body.as_object().unwrap().len(), 4);
     }
