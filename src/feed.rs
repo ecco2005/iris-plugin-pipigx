@@ -583,12 +583,25 @@ pub struct NavigatorTag {
 impl NavigatorTag {
     pub fn from_value(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
-        let ename = object.get("filter")?.as_str()?.trim();
-        let title = object.get("title")?.as_str()?.trim();
+        // HomeTabConfigJson carries the original NavigatorTag member names.
+        // Do not confuse these with the normalized names used inside our
+        // serialized Iris filter value: ename -> filter, name -> title,
+        // f18654id -> tab_id. Accept both shapes so selections round-trip.
+        let ename = object
+            .get("ename")
+            .or_else(|| object.get("filter"))?
+            .as_str()?
+            .trim();
+        let title = object
+            .get("name")
+            .or_else(|| object.get("title"))?
+            .as_str()?
+            .trim();
         let kind = object.get("type")?.as_str()?.trim();
         let tab_id = object
-            .get("tab_id")
-            .and_then(Value::as_u64)
+            .get("f18654id")
+            .or_else(|| object.get("tab_id"))
+            .and_then(|value| value.as_u64().or_else(|| value.as_str()?.parse().ok()))
             .unwrap_or_default();
         if ename.is_empty() || title.is_empty() || kind.is_empty() {
             return None;
