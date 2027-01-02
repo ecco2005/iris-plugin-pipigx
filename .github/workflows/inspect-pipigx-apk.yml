@@ -321,6 +321,33 @@ jobs:
           echo '=== RESPONSE MODELS WITH COLLECTION FIELDS ==='
           grep -RInE '@SerializedName\("(list|data|videoList|postList|next_cb|nextCB|more|collect|collection|favorites)"\)|class .*Collection|class .*Collect' \
             "$SRC/json" "$SRC/data" --include='*.java' | sed -n '1,360p' || true
+      - name: Inspect favorite operation call graph and live network layer
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== ALL REFERENCES TO FAVORITE OPERATION SERVICE ==='
+          grep -RInE 'PostOperateService|collectPost|cancelCollectPost|favorites/post/add|favorites/post/remove' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== POST OPERATION SERVICE FULL SOURCE ==='
+          for file in "$APP/api/post/PostOperateService.java" "$APP/api/favorite/FavoriteService.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,260p'
+            fi
+          done
+          echo '=== FAVORITE UI / VIEWMODEL FILE CANDIDATES ==='
+          grep -RIlE 'favor|collect|favorite|收藏' "$APP/ui" --include='*.java' | grep -Ei 'post|detail|feed|recommend|favorite|collect' | sed -n '1,260p' || true
+          echo '=== LIVE PACKAGE API ANNOTATIONS AND SERVICE DEFINITIONS ==='
+          grep -RInE '@(o|GET|POST|PUT)|class .*Service|interface .*Service|class .*Api|interface .*Api|/[^"]*(live|square|room|anchor)[^"]*' "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1200p' || true
+          echo '=== LIVE SQUARE VIEWMODEL AND FRAGMENT SOURCES ==='
+          find "$SRC" -type f \( -iname '*LiveSquare*' -o -iname '*BaseLiveSource*' \) -name '*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,360p'
+          done
+          echo '=== ROUTE-LIKE CONSTANT STRINGS IN DECOMPILED SOURCES ==='
+          grep -RhoE '"/[^"]+"' "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | sort -u | sed -n '1,600p' || true
+
       - name: Complete focused source inspection
         run: echo "Focused APK collection inspection completed"
 
