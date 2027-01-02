@@ -1291,18 +1291,21 @@ impl Plugin {
             .feed_session_id
             .as_deref()
             .ok_or(ErrorCode::BadState)?;
+        // Fetch the native HomeTabConfig once before the first recommendation
+        // request so all server-defined waterfall channels are available in
+        // the 分类 selector, not just after a user somehow selects one.
+        if !state.waterfall_tags_loaded {
+            return Self::begin_hot_config(
+                host,
+                state,
+                request_id,
+                direction,
+                next_cursor,
+                folder_id,
+                tab,
+            );
+        }
         if tab == "皮友拍" {
-            if !state.waterfall_tags_loaded {
-                return Self::begin_hot_config(
-                    host,
-                    state,
-                    request_id,
-                    direction,
-                    next_cursor,
-                    folder_id,
-                    tab,
-                );
-            }
             let Some(tag) = state
                 .waterfall_tags
                 .iter()
@@ -2880,21 +2883,25 @@ impl Plugin {
                 tab,
             } => {
                 let tags = feed::parse_waterfall_tags(&value);
-                let selected = tags
-                    .iter()
-                    .find(|tag| tag.title == "皮友拍" && tag.is_waterfall())
-                    .cloned();
                 state.waterfall_tags = tags;
                 state.waterfall_tags_loaded = true;
-                let Some(tag) = selected else {
-                    return Ok(vec![pending_error(
-                        pending.request_id,
-                        false,
-                        "皮皮搞笑热配置未下发皮友拍 waterfall 标签",
-                        SourceErrorKind::Config,
-                    )]);
+                let selection = if tab == "皮友拍" {
+                    let Some(tag) = state
+                        .waterfall_tags
+                        .iter()
+                        .find(|tag| tag.title == "皮友拍" && tag.is_waterfall())
+                    else {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            "皮皮搞笑热配置未下发皮友拍 waterfall 标签",
+                            SourceErrorKind::Config,
+                        )]);
+                    };
+                    tag.selection_value()
+                } else {
+                    tab
                 };
-                let selection = tag.selection_value();
                 state.feed_tab = Some(selection.clone());
                 Self::begin_recommend_feed(
                     host,
