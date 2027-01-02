@@ -36,7 +36,7 @@ pub fn normalize_feed_selection(raw: Option<&str>) -> String {
     let Some(raw) = raw else {
         return "推荐".to_owned();
     };
-    if NavigatorTag::from_selection_value(raw).is_some() {
+    if NavigatorTag::from_selection_value(raw).is_some() || raw == "皮友拍" {
         raw.to_owned()
     } else {
         normalize_feed_tab(Some(raw)).to_owned()
