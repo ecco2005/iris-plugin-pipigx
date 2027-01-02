@@ -162,6 +162,34 @@ async function main() {
   const guestBody = Buffer.from(JSON.stringify({ ret: 1, mid: 123456, token: 'guest-token', pw: 'guest-pw' }));
   completeRead(guestRead.id, 9001, guestBody, 'GuestBodyCompleted');
 
+  // The app loads AppConfigJsonHot before the first feed so the selector can
+  // expose all dynamic waterfall NavigatorTags.
+  const hotConfigStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/config/get_hot_config'),
+    'native hot-config HttpStart',
+  );
+  assert.equal(hotConfigStart.task.method, 'POST');
+  const hotConfigRead = completeHttpStart(
+    hotConfigStart.id, hotConfigStart.task.url, 9101, 'HotConfigHttpStartCompleted',
+  );
+  completeRead(
+    hotConfigRead.id, 9101,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      hot_config: JSON.stringify({
+        config: {
+          homeTab: {
+            items: [
+              { ename: 'creator_channel', tab_id: 991, name: '皮友拍', type: 'waterfall' },
+              { ename: 'campus_channel', tab_id: 992, name: '校园', type: 'waterfall' },
+            ],
+          },
+        },
+      }),
+    })),
+    'HotConfigBodyCompleted',
+  );
+
   const feedStart = latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
     'recommendation HttpStart',
@@ -220,25 +248,27 @@ async function main() {
   assert.deepEqual(page.entries[0].actions, [
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
-    { id: 'open_post_comments', label: '评论：这条评论值得一看', icon: 'message-circle' },
+    { id: 'open_post_comments', label: '_O', icon: null },
+    { id: 'favorite_post', label: '收藏', icon: 'star' },
   ]);
   assert.equal(page.entries[1].kind, 'photo');
   assert.deepEqual(page.entries[1].actions, [
     { id: 'copy_image_url', label: '复制图片', icon: 'image' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
-    { id: 'open_post_comments', label: '评论', icon: 'message-circle' },
+    { id: 'open_post_comments', label: '_O', icon: null },
+    { id: 'favorite_post', label: '收藏', icon: 'star' },
   ]);
   assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
-    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
+    ['推荐', '图文', '视频', '直播', '播单', '皮友拍', '校园', '刷新列表']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
   assert.equal(page.filters[1].label, '我的');
   assert.deepEqual(page.filters[1].options.map(option => option.value),
-    ['likes', 'favorites', 'history', 'mark_eye', 'manage_pipigx_account']);
+    ['likes', 'favorites', 'history', 'mark_eye', 'following', 'manage_pipigx_account']);
   assert.deepEqual(page.filters[1].options.map(option => option.label),
-    ['点赞', '收藏', '浏览历史', '插眼', '登录 / 切换账号']);
+    ['点赞', '收藏', '浏览历史', '插眼', '关注', '登录 / 切换账号']);
   assert.equal(page.filters[1].selected, null);
   assert.equal(page.filters[1].required, true);
   assert.equal(page.filters[0].options.at(-1).value, 'refresh_recommendations');
@@ -404,6 +434,47 @@ async function main() {
   );
   assert.equal(favoritesStart.task.method, 'POST');
   assert.ok(favoritesStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
+
+  // The dynamically loaded 皮友拍 NavigatorTag selects the waterfall route.
+  const waterfallOption = page.filters[0].options.find(option => option.label === '皮友拍');
+  assert.ok(waterfallOption && waterfallOption.value.startsWith('navtag:'));
+  const waterfallBrowse = callEvent(windowEvent({
+    event: 'source_browse', request_id: '130', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_tab: waterfallOption.value },
+  }), 'WaterfallCategoryBrowse');
+  assert.deepEqual(waterfallBrowse, []);
+  const waterfallFeedStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
+    'native waterfall /index/recommend HttpStart',
+  );
+  assert.equal(waterfallFeedStart.task.method, 'POST');
+  const waterfallFeedRead = completeHttpStart(
+    waterfallFeedStart.id, waterfallFeedStart.task.url, 9102, 'WaterfallFeedHttpStartCompleted',
+  );
+  const waterfallPageCommands = completeRead(
+    waterfallFeedRead.id, 9102,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      data: { list: [
+        {
+          id: 223,
+          content: '瀑布流测试图片',
+          member: { name: '皮友' },
+          imgs: [{ id: 9223, video: 0, url: 'https://file.ippzone.com/img/view/id/9223.jpg' }],
+        },
+      ], next_cb: '', topic_card: null, tips: '', topic_rec_index: 0, topic_recommend: [] },
+    })),
+    'WaterfallFeedBodyCompleted',
+  );
+  assert.equal(waterfallPageCommands.length, 1);
+  assert.equal(waterfallPageCommands[0].command, 'provide_source_page', JSON.stringify(waterfallPageCommands[0]));
+  assert.equal(waterfallPageCommands[0].page.title, '皮皮搞笑 · 皮友拍');
+  assert.equal(waterfallPageCommands[0].page.entries[0].kind, 'photo');
+  assert.ok(waterfallPageCommands[0].page.filters[0].options.some(
+    option => option.label === '校园' && option.value.startsWith('navtag:'),
+  ));
+  assert.equal(waterfallPageCommands[0].page.next_page, 'waterfall:up:1');
 
   console.log('PASS: Wasm root reopen, refresh, liked posts, and current APK favorites use their expected endpoints');
 }

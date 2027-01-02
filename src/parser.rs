@@ -42,6 +42,48 @@ pub struct ParsedCommentPage {
     pub has_more: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistFolder {
+    pub id: String,
+    pub mid: String,
+    pub name: String,
+    pub item_count: u64,
+    pub description: String,
+    pub cover: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistCatalogPage {
+    pub folders: Vec<ParsedPlaylistFolder>,
+    pub next_offset: u64,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedLiveRoom {
+    pub id: String,
+    pub mid: String,
+    pub title: String,
+    pub author: Option<String>,
+    pub cover: Option<String>,
+    pub heat: u64,
+    pub initial_stream_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedLiveSquarePage {
+    pub rooms: Vec<ParsedLiveRoom>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedPlaylistFolderPage {
+    pub posts: Vec<ParsedPost>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
 /// Remove characters rejected by Iris' text validators and keep a UTF-8 byte budget.
 /// `single_line` is used for media titles and creator names; descriptions
 /// may retain line feeds and tabs, but never carriage returns or bidi controls.
@@ -498,6 +540,350 @@ fn collect_activity_posts<'a>(value: &'a Value, depth: usize, out: &mut Vec<&'a 
             }
         }
     }
+}
+
+/// Parse the first page of /misc/tab_playlist_v2. The Android model reads
+/// the recommended cards from data.rec_play_list.list, with an offset cursor.
+pub fn parse_playlist_catalog_response(raw: &Value) -> Result<ParsedPlaylistCatalogPage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let recommendation = data
+        .get("rec_play_list")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单首页缺少 rec_play_list".to_owned()))?;
+    let list = recommendation
+        .get("list")
+        .or_else(|| recommendation.get("lists"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单首页没有返回列表".to_owned()))?;
+
+    let mut folders = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        let folder = item.get("folder").filter(|value| value.is_object()).unwrap_or(item);
+        let id = ["id", "fid"]
+            .iter()
+            .find_map(|key| folder.get(*key).map(value_as_id))
+            .unwrap_or_default();
+        let mid = folder.get("mid").map(value_as_id).unwrap_or_default();
+        if id.is_empty()
+            || mid.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !mid.bytes().all(|byte| byte.is_ascii_digit())
+            || !seen.insert(format!("{id}:{mid}"))
+        {
+            continue;
+        }
+        let name = ["name", "title"]
+            .iter()
+            .find_map(|key| folder.get(*key).and_then(Value::as_str))
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("播单 {id}"));
+        let item_count = ["item_count", "count", "total_count"]
+            .iter()
+            .find_map(|key| folder.get(*key).and_then(Value::as_u64))
+            .or_else(|| item.get("item_count").and_then(Value::as_u64))
+            .unwrap_or(0);
+        let description = item
+            .get("desc")
+            .or_else(|| folder.get("desc"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 900, false))
+            .unwrap_or_default();
+        // FolderBean serializes its cover as "img_url" (ServerImageBean),
+        // and the optional preview gallery as "imgs".
+        let cover = folder
+            .get("cover")
+            .or_else(|| folder.get("img_url"))
+            .and_then(|cover| {
+                if let Some(url) = cover.as_str() {
+                    normalize_feed_media_url(url).ok()
+                } else {
+                    let image_id = cover
+                        .get("id")
+                        .map(value_as_id)
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or_else(|| id.clone());
+                    image_url(cover, &image_id)
+                        .and_then(|url| normalize_feed_media_url(&url).ok())
+                }
+            })
+            .or_else(|| {
+                folder
+                    .get("imgs")
+                    .and_then(Value::as_array)
+                    .and_then(|images| images.first())
+                    .and_then(|image| {
+                        let image_id = image
+                            .get("id")
+                            .or_else(|| image.get("media_id"))
+                            .map(value_as_id)
+                            .unwrap_or_default();
+                        image_url(image, &image_id)
+                    })
+                    .and_then(|url| normalize_feed_media_url(&url).ok())
+            });
+        folders.push(ParsedPlaylistFolder {
+            id,
+            mid,
+            name,
+            item_count,
+            description,
+            cover,
+        });
+    }
+
+    let has_more = recommendation
+        .get("more")
+        .is_some_and(json_truthy);
+    let next_offset = recommendation
+        .get("offset")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    Ok(ParsedPlaylistCatalogPage {
+        folders,
+        next_offset,
+        has_more,
+    })
+}
+
+/// Parse /misc/playlist_folder_landing_page. CloudVideoListBean stores each
+/// cloud-video item separately; its origin_post is the original PostDataBean.
+/// Retain the original post ID so comment/favorite/share actions stay attached
+/// to the source post, not to a playlist-local media record.
+pub fn parse_playlist_folder_response(raw: &Value) -> Result<ParsedPlaylistFolderPage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let list = data
+        .get("lists")
+        .or_else(|| data.get("list"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "播单详情没有返回 CloudVideoListBean.lists".to_owned()))?;
+
+    let mut posts = Vec::new();
+    for cloud_video in list {
+        let mut post = if let Some(origin) = cloud_video
+            .get("origin_post")
+            .filter(|value| value.is_object())
+        {
+            origin.clone()
+        } else {
+            cloud_video.clone()
+        };
+        let Some(object) = post.as_object_mut() else {
+            continue;
+        };
+        // CloudVideoBean.id identifies the item inside the folder. Its obj_id
+        // is the originating post ID used by comments, favorites and share actions.
+        if let Some(origin_id) = cloud_video
+            .get("obj_id")
+            .filter(|value| !value.is_null() && !value.as_str().is_some_and(str::is_empty))
+        {
+            object.insert("id".to_owned(), origin_id.clone());
+        } else if !object.contains_key("id") {
+            if let Some(id) = cloud_video.get("id") {
+                object.insert("id".to_owned(), id.clone());
+            }
+        }
+        if !object.contains_key("imgs") {
+            if let Some(images) = cloud_video.get("imgs") {
+                object.insert("imgs".to_owned(), images.clone());
+            }
+        }
+        if !object.contains_key("videos") {
+            if let Some(videos) = cloud_video.get("videos").or_else(|| cloud_video.get("video_jsons")) {
+                object.insert("videos".to_owned(), videos.clone());
+            }
+        }
+        if !object.contains_key("member") {
+            if let Some(member) = cloud_video.get("origin_member") {
+                object.insert("member".to_owned(), member.clone());
+            }
+        }
+        posts.push(post);
+    }
+
+    let posts = if posts.is_empty() {
+        Vec::new()
+    } else {
+        parse_post_items(&posts)?
+    };
+    if !list.is_empty() && posts.is_empty() {
+        return Err(api_error(raw).unwrap_or_else(|| "播单详情没有可播放的原帖媒体".to_owned()));
+    }
+    let next_cursor = data
+        .get("next_cb")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned);
+    let has_more = data.get("more").is_some_and(json_truthy);
+    Ok(ParsedPlaylistFolderPage {
+        posts,
+        next_cursor,
+        has_more,
+    })
+}
+
+/// Parse the independent live API response. LiveSquareItem uses id/mid,
+/// cover_url/cover_urls, member and play_channels; next_cb is an opaque cursor.
+pub fn parse_live_square_response(raw: &Value) -> Result<ParsedLiveSquarePage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let list = data
+        .get("list")
+        .or_else(|| data.get("rooms"))
+        .or_else(|| data.get("items"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "直播广场没有返回房间列表".to_owned()))?;
+
+    let mut rooms = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        if !item.is_object() {
+            continue;
+        }
+        let id = item.get("id").map(value_as_id).unwrap_or_default();
+        let mid = item.get("mid").map(value_as_id).unwrap_or_default();
+        if id.is_empty()
+            || mid.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !mid.bytes().all(|byte| byte.is_ascii_digit())
+            || mid.parse::<u64>().unwrap_or(0) == 0
+            || !seen.insert(format!("{id}:{mid}"))
+        {
+            continue;
+        }
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("直播间 {id}"));
+        let author = item
+            .pointer("/member/name")
+            .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/member/nickName"))
+            .or_else(|| item.pointer("/member/mname"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 256, true))
+            .filter(|value| !value.is_empty());
+        let cover = item
+            .get("cover_url")
+            .and_then(Value::as_str)
+            .and_then(|url| normalize_feed_media_url(url).ok())
+            .or_else(|| live_cover_from_cover_urls(item.get("cover_urls")))
+            .or_else(|| {
+                item.get("cover")
+                    .and_then(Value::as_u64)
+                    .filter(|id| *id > 0)
+                    .and_then(|id| cover_url(&id.to_string()))
+            });
+        let initial_stream_url = item
+            .get("play_channels")
+            .and_then(Value::as_array)
+            .and_then(|channels| channels.first())
+            .and_then(live_channel_url);
+        let heat = item.get("heat").and_then(Value::as_u64).unwrap_or(0);
+        rooms.push(ParsedLiveRoom {
+            id,
+            mid,
+            title,
+            author,
+            cover,
+            heat,
+            initial_stream_url,
+        });
+    }
+
+    let next_cursor = data
+        .get("next_cb")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned);
+    let cursor_more = next_cursor
+        .as_deref()
+        .and_then(|cursor| iris_plugin_sdk::serde_json::from_str::<Value>(cursor).ok())
+        .and_then(|cursor| cursor.get("more").cloned())
+        .is_some_and(|value| json_truthy(&value));
+    let has_more = data
+        .get("more")
+        .map(json_truthy)
+        .unwrap_or(cursor_more && next_cursor.is_some());
+    Ok(ParsedLiveSquarePage {
+        rooms,
+        next_cursor,
+        has_more,
+    })
+}
+
+/// The native AuthPlayUriItem.refreshAuthUri() requests get_stream_urls and
+/// takes the first play_channels element using z.b(): rtmp, then flv, then hls.
+pub fn parse_live_stream_response(raw: &Value) -> Result<String, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let channels = data
+        .get("play_channels")
+        .or_else(|| data.pointer("/data/play_channels"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "直播授权响应缺少 play_channels".to_owned()))?;
+    let channel = channels
+        .first()
+        .ok_or_else(|| "直播授权响应没有可用播放线路".to_owned())?;
+    live_channel_url(channel).ok_or_else(|| "直播授权响应没有可用的 RTMP、FLV 或 HLS 地址".to_owned())
+}
+
+fn live_channel_url(channel: &Value) -> Option<String> {
+    for key in ["rtmp_url", "flv_url", "hls_url"] {
+        if let Some(url) = channel
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+        {
+            if let Ok(url) = normalize_feed_media_url(url) {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
+fn live_cover_from_cover_urls(value: Option<&Value>) -> Option<String> {
+    fn visit(value: &Value, depth: usize) -> Option<String> {
+        if depth > 4 {
+            return None;
+        }
+        match value {
+            Value::String(url) => normalize_feed_media_url(url).ok(),
+            Value::Array(items) => items.iter().find_map(|item| visit(item, depth + 1)),
+            Value::Object(object) => {
+                for key in ["origin", "large", "big", "540", "360", "middle", "small", "url", "urls"] {
+                    if let Some(child) = object.get(key) {
+                        if let Some(url) = visit(child, depth + 1) {
+                            return Some(url);
+                        }
+                    }
+                }
+                object.values().find_map(|child| visit(child, depth + 1))
+            }
+            _ => None,
+        }
+    }
+    value.and_then(|value| visit(value, 0))
+}
+
+fn json_truthy(value: &Value) -> bool {
+    value.as_bool() == Some(true)
+        || value.as_i64().is_some_and(|number| number != 0)
+        || value.as_str().is_some_and(|text| text == "1" || text.eq_ignore_ascii_case("true"))
 }
 
 /// Parse /favorites/post/list exactly as the Android CollectionModel does:
@@ -1755,6 +2141,183 @@ mod tests {
         let page = super::parse_review_response(&data).unwrap();
         assert_eq!(page.comments.len(), 1);
         assert!(page.comments[0].media.is_empty());
+    }
+
+    #[test]
+    fn parses_native_live_square_cards_and_opaque_cursor() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "list": [
+                    {
+                        "id": 80001,
+                        "mid": 828172,
+                        "title": "周末闲聊",
+                        "heat": 12345,
+                        "cover_url": "https://file.ippzone.com/live/cover.jpg",
+                        "member": { "name": "主播甲" },
+                        "play_channels": [{
+                            "rtmp_url": "https://liveplay.ippzone.com/live/80001.flv",
+                            "hls_url": "https://liveplay.ippzone.com/live/80001.m3u8"
+                        }]
+                    },
+                    { "id": 80002, "mid": 0, "title": "无效房间" }
+                ],
+                                "next_cb": r#"{"more":1,"cursor":"next-2"}"#
+            }
+        });
+        let page = super::parse_live_square_response(&raw).unwrap();
+        assert_eq!(page.rooms.len(), 1);
+        assert_eq!(page.rooms[0].id, "80001");
+        assert_eq!(page.rooms[0].mid, "828172");
+        assert_eq!(page.rooms[0].author.as_deref(), Some("主播甲"));
+        assert_eq!(page.rooms[0].cover.as_deref(), Some("https://file.ippzone.com/live/cover.jpg"));
+        assert_eq!(page.rooms[0].heat, 12345);
+        assert_eq!(
+            page.rooms[0].initial_stream_url.as_deref(),
+            Some("https://liveplay.ippzone.com/live/80001.flv")
+        );
+        assert!(page.has_more);
+                assert_eq!(page.next_cursor.as_deref(), Some(r#"{"more":1,"cursor":"next-2"}"#));
+    }
+
+    #[test]
+    fn parses_live_stream_refresh_with_native_rtmp_flv_hls_precedence() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "rtmp_expired": 600,
+                "play_channels": [{
+                    "rtmp_url": "https://liveplay.ippzone.com/live/room",
+                    "flv_url": "https://liveplay.ippzone.com/live/room.flv",
+                    "hls_url": "https://liveplay.ippzone.com/live/room.m3u8"
+                }]
+            }
+        });
+        assert_eq!(
+            super::parse_live_stream_response(&raw).unwrap(),
+            "https://liveplay.ippzone.com/live/room"
+        );
+        let invalid = json!({
+            "data": { "play_channels": [{ "rtmp_url": "https://attacker.example/live" }] }
+        });
+        assert!(super::parse_live_stream_response(&invalid).is_err());
+    }
+
+    #[test]
+    fn parses_native_playlist_catalog_folder_cards_and_offset() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "rec_play_list": {
+                    "list": [{
+                        "folder": {
+                            "id": 123,
+                            "mid": 456,
+                            "name": "周末精选",
+                            "item_count": 18,
+                            "imgs": [{
+                                "id": 789,
+                                "url": "https://file.ippzone.com/playlist/cover.jpg"
+                            }]
+                        },
+                        "desc": "好看的视频都在这里"
+                    }],
+                    "offset": 20,
+                    "more": 1
+                },
+                "part_data": []
+            }
+        });
+        let page = super::parse_playlist_catalog_response(&raw).unwrap();
+        assert_eq!(page.folders.len(), 1);
+        assert_eq!(page.folders[0].id, "123");
+        assert_eq!(page.folders[0].mid, "456");
+        assert_eq!(page.folders[0].name, "周末精选");
+        assert_eq!(page.folders[0].item_count, 18);
+        assert_eq!(page.folders[0].description, "好看的视频都在这里");
+        assert!(page.folders[0].cover.as_deref().unwrap().ends_with("/playlist/cover.jpg"));
+        assert_eq!(page.next_offset, 20);
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn parses_native_playlist_folder_cloud_videos_as_original_posts() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "lists": [{
+                    "id": 90001,
+                    "obj_id": "905987639842",
+                    "fid": 123,
+                    "mid": 456,
+                    "video_jsons": {
+                        "2540185755": {
+                            "urlsrc": "https://video03.szsttkj.com/playlist/native.mp4"
+                        }
+                    },
+                    "imgs": [{ "id": "2540185755", "video": 1 }],
+                    "origin_post": {
+                        "id": "905987639842",
+                        "content": "播单里的原帖视频",
+                        "member": { "name": "播主" },
+                        "imgs": [{ "id": "2540185755", "video": 1 }],
+                        "videos": {
+                            "2540185755": {
+                                "urlsrc": "https://video03.szsttkj.com/playlist/native.mp4"
+                            }
+                        }
+                    }
+                }],
+                "more": 1,
+                "next_cb": "playlist-next-2",
+                "folder": { "id": 123, "mid": 456, "name": "周末精选" }
+            }
+        });
+        let page = super::parse_playlist_folder_response(&raw).unwrap();
+        assert_eq!(page.posts.len(), 1);
+        assert_eq!(page.posts[0].id, "905987639842");
+        assert_eq!(page.posts[0].author.as_deref(), Some("播主"));
+        assert_eq!(page.posts[0].media.len(), 1);
+        assert_eq!(page.posts[0].media[0].kind, super::MediaKind::Video);
+        assert!(page.posts[0].media[0].url.ends_with("/playlist/native.mp4"));
+        assert_eq!(page.next_cursor.as_deref(), Some("playlist-next-2"));
+        assert!(page.has_more);
+    }
+
+    #[test]
+    fn parses_cloud_video_folder_item_without_embedded_origin_post() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "lists": [{
+                    "id": 90002,
+                    "fid": 123,
+                    "mid": 456,
+                    "obj_id": "905987639843",
+                    "imgs": [{ "id": "2540185756", "video": 1 }],
+                    "videos": {
+                        "2540185756": {
+                            "urlsrc": "https://video03.szsttkj.com/playlist/fallback.mp4",
+                            "url": "https://video03.szsttkj.com/playlist/fallback.mp4"
+                        }
+                    },
+                    "origin_member": { "name": "备用播主" }
+                }],
+                "more": 0,
+                "next_cb": ""
+            }
+        });
+        let page = super::parse_playlist_folder_response(&raw).unwrap();
+        assert_eq!(page.posts.len(), 1);
+        assert_eq!(page.posts[0].id, "905987639843");
+        assert_eq!(page.posts[0].author.as_deref(), Some("备用播主"));
+        assert_eq!(page.posts[0].media.len(), 1);
+        assert_eq!(page.posts[0].media[0].kind, MediaKind::Video);
+        assert_eq!(
+            page.posts[0].media[0].url,
+            "https://video03.szsttkj.com/playlist/fallback.mp4"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "iris-plugin-pipigx"
-version = "0.9.32"
+version = "0.9.33"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
