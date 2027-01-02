@@ -4325,7 +4325,7 @@ mod tests {
             plugin.on_event(host, decoded).unwrap()
         }
 
-        fn complete_response(
+        fn complete_response_at(
             plugin: &mut super::Plugin,
             host: &mut MockHost,
             window: u64,
@@ -4333,6 +4333,7 @@ mod tests {
             request_op: Id,
             stream_handle: Id,
             blob_id: Id,
+            response_url: &str,
             body: &[u8],
         ) -> Vec<HostCommand> {
             let response = HostEvent::Completed {
@@ -4342,7 +4343,7 @@ mod tests {
                     "state": "response",
                     "stream_handle": stream_handle.0.to_string(),
                     "status": 200,
-                    "url": "https://h5.ippzone.com/index/recommend",
+                    "url": response_url,
                     "headers": [],
                     "written": null
                 }}),
@@ -4363,6 +4364,29 @@ mod tests {
                 }}),
             };
             dispatch_event(plugin, host, scoped(window, generation, read))
+        }
+
+        fn complete_response(
+            plugin: &mut super::Plugin,
+            host: &mut MockHost,
+            window: u64,
+            generation: Generation,
+            request_op: Id,
+            stream_handle: Id,
+            blob_id: Id,
+            body: &[u8],
+        ) -> Vec<HostCommand> {
+            complete_response_at(
+                plugin,
+                host,
+                window,
+                generation,
+                request_op,
+                stream_handle,
+                blob_id,
+                "https://h5.ippzone.com/index/recommend",
+                body,
+            )
         }
 
         let mut plugin = super::Plugin::default();
@@ -4418,8 +4442,43 @@ mod tests {
         );
         assert!(commands.is_empty());
 
+        let (config_op, config_task) = host.pop();
+        let config_url = match config_task {
+            Task::HttpStart { method, url, .. } if method == "POST" => url,
+            other => panic!("expected hot-config POST, got {other:?}"),
+        };
+        assert!(config_url.contains("/config/get_hot_config"));
+        let hot_config_json = json!({
+            "ret": 1,
+            "hot_config": json!({
+                "config": {
+                    "homeTab": {
+                        "items": [{
+                            "ename": "creator_channel",
+                            "tab_id": 991,
+                            "name": "皮友拍",
+                            "type": "waterfall"
+                        }]
+                    }
+                }
+            }).to_string()
+        }).to_string();
+        let commands = complete_response_at(
+            &mut plugin,
+            &mut host,
+            window,
+            generation,
+            config_op,
+            Id(502),
+            Id(602),
+            &config_url,
+            hot_config_json.as_bytes(),
+        );
+        assert!(commands.is_empty());
+
         let (feed_op, feed_task) = host.pop();
-        assert!(matches!(feed_task, Task::HttpStart { method, .. } if method == "POST"));
+        assert!(matches!(feed_task, Task::HttpStart { method, url, .. } if
+            method == "POST" && url.contains("/index/recommend")));
         let feed_json = r#"{"ret":1,"data":{"list":[
             {"id":123,"content":"测试视频","member":{"name":"皮友"},
              "imgs":[{"id":9001,"video":1}],
