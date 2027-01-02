@@ -3006,6 +3006,96 @@ impl Plugin {
                     preview_posts,
                 )
             }
+            PendingKind::LiveSquare { tab_type, append } => {
+                let parsed = match parser::parse_live_square_response(&value) {
+                    Ok(parsed) => parsed,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
+                let (page, cached) = feed::build_live_square_page(
+                    parsed.rooms,
+                    parsed.next_cursor,
+                    parsed.has_more,
+                    state.account_logged_in,
+                );
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
+                }
+                let mut snapshot = state
+                    .recommendation_page
+                    .take()
+                    .filter(|cached| cached.folder_id.is_none() && cached.title == page.title)
+                    .unwrap_or_else(|| page.clone());
+                if append {
+                    let mut seen: BTreeSet<String> = snapshot
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id.clone())
+                        .collect();
+                    for entry in &page.entries {
+                        if seen.insert(entry.id.clone()) {
+                            snapshot.entries.push(entry.clone());
+                        }
+                    }
+                } else {
+                    snapshot = page.clone();
+                }
+                snapshot.next_page = page.next_page.clone();
+                snapshot.filters = page.filters.clone();
+                snapshot.title = page.title.clone();
+                snapshot.auth_hint = page.auth_hint.clone();
+                snapshot.authenticated = false;
+                state.feed_cursor = page.next_page.clone();
+                state.feed_tab = Some("直播".to_owned());
+                state.recommendation_page = Some(snapshot);
+                Ok(vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id,
+                    page: Box::new(page),
+                }])
+            }
+            PendingKind::LiveStreamUri { media } => {
+                let url = match parser::parse_live_stream_response(&value) {
+                    Ok(url) => url,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            false,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
+                let resource = RemoteResource {
+                    url,
+                    headers: vec![
+                        ("User-Agent".into(), feed::USER_AGENT.into()),
+                        ("Referer".into(), media.referer.clone()),
+                    ],
+                    origin_grant: None,
+                };
+                let cover = media.cover.as_ref().map(|url| RemoteResource {
+                    url: url.clone(),
+                    headers: vec![("Referer".into(), media.referer.clone())],
+                    origin_grant: None,
+                });
+                Ok(vec![
+                    StreamBuilder::direct_http(resource)
+                        .title(media.title)
+                        .kind(SourceEntryKind::Video)
+                        .details(MediaDetails {
+                            creator: media.author,
+                            cover,
+                            ..MediaDetails::default()
+                        })
+                        .into_command(pending.request_id),
+                ])
+            }
             PendingKind::CommentPreview { batch_id, post_id } => Self::finish_comment_preview(
                 host,
                 state,
