@@ -1392,9 +1392,9 @@ mod tests {
     #[test]
     fn waterfall_navigator_tag_matches_android_serialized_fields() {
         let tag = super::NavigatorTag::from_value(&json!({
-            "filter": "creator_channel",
-            "tab_id": 991,
-            "title": "皮友拍",
+            "ename": "creator_channel",
+            "f18654id": 991,
+            "name": "皮友拍",
             "type": "waterfall"
         })).unwrap();
         assert_eq!(tag.tab_id, 991);
