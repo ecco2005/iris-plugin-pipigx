@@ -6,7 +6,7 @@
   "description": "皮皮搞笑七类分类浏览、分享链接解析、视频直链分享、点赞、收藏、插眼和 Iris 播放历史；支持手机号密码登录。",
   "protocol": 2,
   "abi": 2,
-  "api_version": "0.1.8",
+  "api_version": "0.1.9",
   "entry": "plugin.wasm",
   "permissions": [
     "media_source",
