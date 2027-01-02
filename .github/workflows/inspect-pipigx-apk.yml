@@ -1,0 +1,705 @@
+name: Inspect PipiGaoxiao APK API strings
+
+on:
+  push:
+    branches:
+      - tools/inspect-pipigx-apk
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Download the APK supplied for development
+        shell: bash
+        run: |
+          set -euo pipefail
+          # This host is slow and often drops the 187 MB APK transfer after a few minutes.
+          # Resume the partial file rather than restarting from byte zero on every retry.
+          curl --fail --location --retry 12 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 30 --max-time 0 --continue-at - \
+            'https://download-apk.ippzone.com/download/zuiyou_lite.latest_b64.yingyongbao.apk' \
+            --output /tmp/pipigx.apk
+          echo "APK_SIZE_BYTES=$(stat -c%s /tmp/pipigx.apk)"
+          sha256sum /tmp/pipigx.apk
+          file /tmp/pipigx.apk
+          unzip -l /tmp/pipigx.apk | sed -n '1,80p'
+
+      - name: Extract raw strings from APK DEX files
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex$' > /tmp/dex-list.txt
+          echo "DEX_COUNT=$(wc -l < /tmp/dex-list.txt)"
+          while IFS= read -r dex; do
+            echo "=== RAW STRINGS: $dex ==="
+            unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 \
+              | grep -Ei 'ippzone|pipigx|comment|review|reply|discuss|/ppapi/|/user/' \
+              | sed -n '1,300p' || true
+          done < /tmp/dex-list.txt
+
+      - name: Install Java 17 for JADX
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Decompile APK with JADX
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            'https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip' \
+            --output /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          java -version
+          set +e
+          /tmp/jadx/bin/jadx --no-res --threads-count 4 -d /tmp/pipigx-src /tmp/pipigx.apk \
+            >/tmp/jadx.out 2>/tmp/jadx.err
+          jadx_status=$?
+          set -e
+          echo "JADX_EXIT_CODE=$jadx_status"
+          echo '=== JADX STDERR (tail) ==='
+          tail -80 /tmp/jadx.err || true
+          echo '=== JADX STDOUT (tail) ==='
+          tail -40 /tmp/jadx.out || true
+          if [ "$jadx_status" -ne 0 ] && [ ! -d /tmp/pipigx-src/sources ]; then
+            echo 'JADX failed without producing a source tree; raw DEX strings were already extracted.'
+            exit 0
+          fi
+          if [ -d /tmp/pipigx-src/sources ]; then
+            echo "JADX_SOURCE_FILES=$(find /tmp/pipigx-src/sources -type f -name '*.java' | wc -l)"
+          fi
+          echo "JADX_DECOMPILE_STEP_FINISHED_WITH_CODE=$jadx_status"
+
+      - name: Print exact comment request and media model sections
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for spec in \
+            "$SRC/api/comment/CommentService.java:1:60" \
+            "$SRC/api/post/PostDetailService.java:1:65" \
+            "$SRC/json/post/PostReviewListJson.java:1:80" \
+            "$SRC/json/comment/CommentDetailJson.java:1:100" \
+            "$SRC/json/comment/CommentListJson.java:1:100" \
+            "$SRC/json/comment/CommentChildData.java:1:100" \
+            "$SRC/ui/postdetail/comment/CommentDetailModel.java:1:265" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java:1:644" \
+            "$SRC/api/comment/CommentService.java:1:90" \
+            "$SRC/api/post/PostDetailService.java:1:90" \
+            "$SRC/data/CommentBean.java:1:440" \
+            "$SRC/data/post/ServerImageBean.java:1:130" \
+            "$SRC/data/post/ServerVideoBean.java:1:190" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1170:1285" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1570:1645" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1160:1260" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java:1450:1645" \
+            "$SRC/data/CommentBean.java:45:420"; do
+            IFS=: read -r file start end <<< "$spec"
+            echo "=== SOURCE $file LINES $start-$end ==="
+            sed -n "${start},${end}p" "$file" | grep -v '@Metadata' || true
+          done
+          echo '=== MAIN COMMENT ACTIVITY MODEL/REQUEST CALLS ==='
+          grep -nE 'PostDetailViewModel|firstPagePostReviewListJson|nextCB|\.o0\(|\.f\(|commentList|initData|request|load|review' \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java" | grep -v '@Metadata' | sed -n '1,220p'
+          echo '=== COMMENT BEAN MEDIA SERIALIZED FIELDS ==='
+          grep -nE '@SerializedName|public .* (reviewContent|serverImages|video|audio|commentId|postId|mid|nickName|replyReviews|subReviews|localReview|parentCommentId|secondLevelCommentId)' \
+            "$SRC/data/CommentBean.java" | sed -n '1,220p'
+          echo '=== COMMENT MEDIA IMAGE/VIDEO MODEL ==='
+          grep -RniE 'class ServerImageBean|class VideoBean|@SerializedName\("(url|urlsrc|urlext|h5url|video|server_images|imgs|images)"\)' \
+            "$SRC/data" "$SRC/json" | sed -n '1,200p' || true
+          echo '=== SERVER IMAGE / VIDEO MODEL FILES ==='
+          find "$SRC" -type f -iname '*ServerImage*' -print || true
+          find "$SRC" -type f -iname '*VideoBean*' -print || true
+          for file in "$SRC"/data/post/ServerImageBean.java "$SRC"/data/post/ServerVideoBean.java; do
+            if [ -f "$file" ]; then
+              echo "=== MEDIA MODEL $file ==="
+              grep -nE 'class |@SerializedName|public .*;' "$file" | sed -n '1,180p' || true
+            fi
+          done
+          echo '=== COMMENT SERVICE ADAPTERS / REPOSITORIES ==='
+          grep -RIlE 'postReviewList|flat_sub_reviews|sub_reviews_v3|CommentService|PostDetailService|PostDetailViewModel' "$SRC" \
+            | grep -v '/api/' | sed -n '1,160p' || true
+          echo '=== FILES THAT INVOKE COMMENT SERVICE / REVIEW METHODS ==='
+          grep -RInE 'loadFlatSubReviews|loadCommentDetailV3|postReviewList|reviewsV2|f29516m' "$SRC" \
+            --include='*.java' | sed -n '1,320p' || true
+          if [ -f /tmp/pipigx-src/sources/l7/a.java ]; then
+            echo '=== l7.a COMMENT REPOSITORY METHODS ==='
+            grep -nE 'PostReviewListJson|CommentDetailJson|postReview|review|comment|nextCB|JSONObject|new JSONObject' \
+              /tmp/pipigx-src/sources/l7/a.java | sed -n '1,200p' || true
+          fi
+
+      - name: Trace post comment models to the network API
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/ui/postdetail/comment/CommentDetailModel.java" \
+            "$SRC/ui/postdetail/comment/CommentDetailActivity.java" \
+            "$SRC/ui/slide/newStyle/activity/ActivityPostComment.java" \
+            "$SRC/ui/slide/FragmentPostDetail.java" \
+            "$SRC/ui/postdetail/PostDetailViewModel.java" \
+            "$SRC/json/post/PostReviewListJson.java" \
+            "$SRC/json/comment/CommentDetailJson.java" \
+            "$SRC/json/comment/CommentListJson.java" \
+            "$SRC/json/comment/CommentChildData.java" \
+            "$SRC/data/CommentBean.java"; do
+            if [ -f "$file" ]; then
+              echo "=== TARGET SOURCE: $file ($(wc -l < "$file") lines) ==="
+              grep -nE 'subscribe|request|postReview|review|comment|page|cursor|offset|limit|load|fetch|api|model|media|video|image|serverImages|next|last' "$file" \
+                | sed -n '1,180p' || true
+            else
+              echo "=== TARGET SOURCE MISSING: $file ==="
+            fi
+          done
+          echo '=== NON-JSON CLASSES REFERENCING COMMENT RESPONSE TYPES ==='
+          grep -RIlE 'PostReviewListJson|CommentDetailJson|CommentListJson|CommentChildData' "$SRC" \
+            | grep -v '/json/' | sed -n '1,100p' || true
+          echo '=== API INTERFACES WITH REVIEW OR COMMENT METHODS ==='
+          find "$SRC" -type f \( -iname '*Api.java' -o -iname '*Service.java' \) -print0 \
+            | xargs -0 grep -nEi '(@(GET|POST|PUT|HTTP)|review|comment|reply)' \
+            | sed -n '1,240p' || true
+      - name: Print exact comments request JSON builders
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== REPOSITORY REQUEST BUILDER l7/a.java ==='
+          if [ -f /tmp/pipigx-src/sources/l7/a.java ]; then
+            nl -ba /tmp/pipigx-src/sources/l7/a.java | sed -n '1,230p'
+          else
+            echo 'l7/a.java not found; matching candidate source files:'
+            grep -RIlE 'Observable<PostReviewListJson>|loadFlatSubReviews|loadCommentDetailV3' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,80p'
+          fi
+          echo '=== COMMENT VIEWMODEL REQUEST METHODS ==='
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          VM="$SRC/ui/postdetail/PostDetailViewModel.java"
+          grep -nE 'f29515l|f29516m|public .* m0\(|public .* l0\(|public .* O\(|public .* c\(' "$VM" | sed -n '1,160p'
+          nl -ba "$VM" | sed -n '300,560p'
+          echo '=== COMMENT RESPONSE DTO FIELDS ==='
+          for file in "$SRC/json/post/PostReviewListJson.java" "$SRC/json/comment/CommentDetailJson.java" "$SRC/data/CommentBean.java"; do
+            echo "=== $file ==="
+            nl -ba "$file" | sed -n '1,470p' | grep -E '(^[[:space:]]*[0-9]+[[:space:]]+(public |@SerializedName|@Expose|private |protected )|commentId|postId|nextCB|commentList|reviewContent|serverImages|secondLevelCommentId|parentCommentId|replyReviews|childReviews|offset|remain|more)'
+          done
+      - name: Print first-level comment request builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== z7/c.java FIRST-LEVEL REVIEWSV2 REQUEST BUILDER ==='
+          if [ -f /tmp/pipigx-src/sources/z7/c.java ]; then
+            nl -ba /tmp/pipigx-src/sources/z7/c.java | sed -n '1,320p'
+          else
+            echo 'z7/c.java not found; locating PostDetailService callers:'
+            grep -RIlE 'PostDetailService|postReviewList' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,120p'
+          fi
+          echo '=== API SERVICE IMPLEMENTATION REFERENCES ==='
+          grep -RInE 'postReviewList\(|reviewsV2|new PostDetailService|PostDetailService' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,240p' || true
+
+      - name: Resolve first-level comment constants and shared request context
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '=== TombstoneParser keyProcessId declaration ==='
+          grep -RInE 'class TombstoneParser|keyProcessId[[:space:]]*=' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,100p' || true
+          echo '=== d1.a shared JSON context helper ==='
+          if [ -f /tmp/pipigx-src/sources/d1/a.java ]; then
+            nl -ba /tmp/pipigx-src/sources/d1/a.java | sed -n '1,240p'
+          else
+            grep -RIlE 'class a' /tmp/pipigx-src/sources/d1 --include='*.java' | sed -n '1,40p'
+          fi
+          echo '=== Honor SDK E1 declaration ==='
+          grep -RInE 'E1[[:space:]]*=|class c' /tmp/pipigx-src/sources/com/hihonor/adsdk/adsconversiontools/report --include='*.java' | sed -n '1,120p' || true
+          echo '=== Candidate request key constants and obfuscated field aliases ==='
+          grep -RInE 'keyProcessId|@SerializedName\(TombstoneParser.keyProcessId\)|report.c.a.E1' /tmp/pipigx-src/sources --include='*.java' | sed -n '1,180p' || true
+
+      - name: Resolve normal comment-screen sort selector and parent defaults
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          ACT="$SRC/cn/xiaochuankeji/zuiyouLite/ui/slide/newStyle/activity/ActivityPostComment.java"
+          PARENT="$SRC/cn/xiaochuankeji/zuiyouLite/ui/slide/newStyle/activity/PostCommentParentActivity.java"
+          SORTCFG="$SRC/cn/xiaochuankeji/zuiyouLite/json/config/ReviewsSortConfig.java"
+          VM="$SRC/cn/xiaochuankeji/zuiyouLite/ui/postdetail/PostDetailViewModel.java"
+          echo '=== ActivityPostComment superclass and d2 call sites ==='
+          grep -nF 'd2(' "$ACT" || true
+          grep -nE 'class ActivityPostComment|sortInfos|ReviewsSortConfig|SortInfo|sortInfo|firstPagePostReviewListJson' "$ACT" | sed -n '1,260p' || true
+          echo '=== Parent activity class and sort-related methods ==='
+          if [ -f "$PARENT" ]; then
+            nl -ba "$PARENT" | sed -n '1,360p' | grep -E -C 5 'd2\\(|sort|Sort|ReviewsSortConfig|SortInfo|PostReviewListJson|PostDetailViewModel' | sed -n '1,420p' || true
+          else
+            find "$SRC" -name '*PostCommentParentActivity*' -print
+            grep -RInF 'd2(' "$SRC/cn/xiaochuankeji/zuiyouLite/ui" --include='*.java' | sed -n '1,220p' || true
+          fi
+          echo '=== Exact d2 declarations and callers ==='
+          grep -RInF 'd2(' "$SRC" --include='*.java' | sed -n '1,260p' || true
+          echo '=== ReviewsSortConfig model ==='
+          if [ -f "$SORTCFG" ]; then
+            nl -ba "$SORTCFG" | sed -n '1,260p'
+          else
+            find "$SRC" -name '*ReviewsSortConfig*' -print
+          fi
+          echo '=== Activity sort selection and pagination ==='
+          nl -ba "$ACT" | sed -n '420,535p'
+          nl -ba "$ACT" | sed -n '1450,1545p'
+          nl -ba "$ACT" | sed -n '1715,1810p'
+          echo '=== ActivityPostComment comment-ID extraction / cursor-anchor helper ==='
+          nl -ba "$ACT" | sed -n '1630,1705p'
+          echo '=== ActivityPostComment first-page call, page reload and next-page trigger ==='
+          grep -nE 'm0\\(|\\.O\\(|a2\\(|nextCB|preRid|pre_rid|loadMore|loadFirstReviewList' "$ACT" | sed -n '1,260p' || true
+          echo '=== Parent class source and d2 override/inherited list builder ==='
+          grep -nE 'class PostCommentParentActivity| d2\\(|d2\\(|List<Long>|reviewIdList|commentList|rids' "$PARENT" | sed -n '1,260p' || true
+          nl -ba "$PARENT" | sed -n '1,520p' | grep -E -C 8 'd2\\(|reviewIdList|rids|commentList|List<Long>' | sed -n '1,440p' || true
+          echo '=== PostDetailViewModel sort defaults and request methods ==='
+          nl -ba "$VM" | sed -n '1,100p'
+          nl -ba "$VM" | sed -n '455,585p'
+          echo '=== Any page-source sort config usage ==='
+          grep -RInE 'ReviewsSortConfig|sortInfo\\.sort|f29519p|preRid|pre_rid|nextCB' "$SRC/cn/xiaochuankeji/zuiyouLite" --include='*.java' | sed -n '1,320p' || true
+      - name: Inspect real Collection screen request and DTOs
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          echo '=== COLLECTION SCREEN SOURCE FILES ==='
+          find "$SRC/ui/user/collection" -maxdepth 2 -type f -name '*.java' -print 2>/dev/null | sort
+          for file in \
+            "$SRC/ui/user/collection/CollectionModel.java" \
+            "$SRC/ui/user/collection/FragmentCollection.java" \
+            "$SRC/ui/user/collection/CollectionAdapter.java" \
+            "$SRC/ui/me/MyListModel.java" \
+            "$SRC/ui/recommend/FragmentRecommend.java" \
+            "$SRC/ui/recommend/RecommendListModel.java" \
+            "$SRC/ui/home/FeedTypeConstants.java" \
+            "$SRC/ui/home/FragmentHome.java" \
+            "$SRC/ui/home/HomeChannelBar.java" \
+            "$SRC/ui/home/HomeChannelManageDialog.java" \
+            "$SRC/json/post/RecommendPostListJson.java" \
+            "$SRC/json/member/TabBean.java" \
+            "/tmp/pipigx-src/sources/z7/d.java" \
+            "$SRC/api/post/PostListService.java" \
+            "$SRC/api/post/PostOperateService.java" \
+            "$SRC/api/user/UserService.java" \
+            "$SRC/json/post/PostListJson.java" \
+            "$SRC/json/post/PostListJsonUtil.java" \
+            "$SRC/json/post/RecommendPostListJson.java" \
+            "$SRC/data/post/PostDataBean.java" \
+            "$SRC/data/post/ServerImageBean.java" \
+            "$SRC/data/post/ServerVideoBean.java" \
+            "$SRC/data/post/ImageDataList.java" \
+            "$SRC/data/post/PostVideoDataBean.java" \
+            "$SRC/data/h.java"; do
+            if [ -f "$file" ]; then
+              echo "=== COLLECTION TARGET: $file ($(wc -l < "$file") lines) ==="
+              case "$file" in
+                */z7/d.java) nl -ba "$file" | sed -n '1,520p' ;;
+                *) nl -ba "$file" | sed -n '1,520p' ;;
+              esac
+            fi
+          done
+          echo '=== RECOMMENDATION TAB / LIVE CLASSIFICATION SOURCE ==='
+          find "$SRC/ui/recommend" "$SRC/ui" -type f -name '*.java' 2>/dev/null \
+            | grep -Ei 'recommend|home|feed|live|tab' | sort | sed -n '1,240p'
+          grep -RInE '"直播"|"live"|c_types|put\("tab"|tab.*直播|直播.*tab' \
+            "$SRC/ui/recommend" "$SRC/ui" "$SRC/data" --include='*.java' \
+            | grep -v '@Metadata' | sed -n '1,480p' || true
+                    echo '=== LIVE TAB CLASSIFICATION AND FILTER PARAMETERS ==='
+          grep -RInE '直播|live_card_data|FeedTypeConstants|tabType|tab_id|tab.*code|c_types|live.*filter|filter.*live|\"live\"' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/data" "$SRC/json" --include='*.java' \
+            | grep -v '@Metadata' | sed -n '1,700p' || true
+                    echo '=== API ROUTES RELATED TO COLLECTION / FAVORITES ==='
+          grep -RInE '@(o|GET|POST)|/[^"]*(collect|collection|favorite|favourite|like)' "$SRC/api" \
+            --include='*.java' | grep -Ei 'collect|collection|favorite|favourite|like|@o' | sed -n '1,360p' || true
+          echo '=== COLLECTION API CALLERS ==='
+          grep -RInE 'CollectionModel|FragmentCollection|collect|collection|favorite|favourite' "$SRC/ui/user" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,360p' || true
+          echo '=== RESPONSE MODELS WITH COLLECTION FIELDS ==='
+          grep -RInE '@SerializedName\("(list|data|videoList|postList|next_cb|nextCB|more|collect|collection|favorites)"\)|class .*Collection|class .*Collect' \
+            "$SRC/json" "$SRC/data" --include='*.java' | sed -n '1,360p' || true
+      - name: Inspect favorite operation call graph and live network layer
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== ALL REFERENCES TO FAVORITE OPERATION SERVICE ==='
+          grep -RInE 'PostOperateService|collectPost|cancelCollectPost|favorites/post/add|favorites/post/remove' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== POST OPERATION SERVICE FULL SOURCE ==='
+          for file in "$APP/api/post/PostOperateService.java" "$APP/api/favorite/FavoriteService.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,260p'
+            fi
+          done
+          echo '=== FAVORITE UI / VIEWMODEL FILE CANDIDATES ==='
+          grep -RIlE 'favor|collect|favorite|收藏' "$APP/ui" --include='*.java' | grep -Ei 'post|detail|feed|recommend|favorite|collect' | sed -n '1,260p' || true
+          echo '=== LIVE PACKAGE API ANNOTATIONS AND SERVICE DEFINITIONS ==='
+          grep -RInE '@(o|GET|POST|PUT)|class .*Service|interface .*Service|class .*Api|interface .*Api|/[^"]*(live|square|room|anchor)[^"]*' "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1200p' || true
+          echo '=== LIVE SQUARE VIEWMODEL AND FRAGMENT SOURCES ==='
+          find "$SRC" -type f \( -iname '*LiveSquare*' -o -iname '*BaseLiveSource*' \) -name '*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,360p'
+          done
+          echo '=== ROUTE-LIKE CONSTANT STRINGS IN DECOMPILED SOURCES ==='
+          grep -RhoE '"/[^"]+"' "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | sort -u | sed -n '1,600p' || true
+
+      - name: Complete focused source inspection
+        run: echo "Focused APK collection inspection completed"
+
+      - name: Inspect native feed channel routing and dynamic nav tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/data/navtag/NavigatorTag.java" \
+            "$SRC/ui/home/FeedTypeConstants.java" \
+            "$SRC/ui/home/FollowPostModel.java" \
+            "$SRC/ui/home/FragmentFollowPost.java" \
+            "$SRC/ui/main/dynamic/Source.java" \
+            "$SRC/ui/main/dynamic/SourceService.java" \
+            "$SRC/ui/recommend/RecommendListModel.java" \
+            "$SRC/api/post/PostListService.java"; do
+            if [ -f "$file" ]; then
+              echo "=== NATIVE ROUTING SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,420p'
+            fi
+          done
+          echo '=== FOLLOW REQUEST BUILDER ==='
+          if [ -f /tmp/pipigx-src/sources/z7/d.java ]; then
+            nl -ba /tmp/pipigx-src/sources/z7/d.java | sed -n '172,242p'
+          fi
+          echo '=== DYNAMIC NAV / CHANNEL TAG HANDLERS ==='
+          grep -RInE 'NavigatorTag|FollowPostModel|FragmentFollowPost|FeedTypeConstants|getEname|getType|ename|tab_id|piyou|皮友拍|living|bodan|attention|loadFollowPostList|loadRecommend' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/data/navtag" "$SRC/ui/main/dynamic" "$SRC/api" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1000p' || true
+          echo '=== PLAYLIST SPECIAL ROUTING FILES ==='
+          find "$SRC/ui/recommend" -type f -name '*.java' \
+            | grep -Ei 'playlist|bodan|tab' | sort | while IFS= read -r file; do
+              echo "--- $file ---"
+              grep -nE 'class |@o\(|@SerializedName|tab|filter|bodan|playlist|recommend|load|fetch|request|api' "$file" \
+                | grep -v '@Metadata' | sed -n '1,180p' || true
+            done
+
+      - name: Trace featured feed, live route, and playlist screen API bodies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/ui/home/FragmentHome.java" \
+            "$SRC/ui/home/featured/FragmentFeaturedFeed.java" \
+            "$SRC/ui/home/featured/FeaturedSort.java" \
+            "$SRC/ui/recommend/playlist/FragmentPlayList.java" \
+            "$SRC/api/playlist/PlaylistService.java" \
+            "$SRC/data/recommend/playlist/RecommendInfo.java" \
+            "$SRC/data/recommend/playlist/TopTabConfigItem.java" \
+            "$SRC/json/config/HomeTabConfigJson.java" \
+            "$SRC/api/config/ConfigService.java"; do
+            if [ -f "$file" ]; then
+              echo "=== ROUTE SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,520p'
+            fi
+          done
+          echo '=== PLAYLIST AND FEATURED REQUEST BUILDERS ==='
+          grep -RInE 'tab_playlist_v2|loadFeatured|loadPlaylist|PlaylistService|FeaturedFeed|FragmentPlayList|FeaturedSort|NavigatorTag|new NavigatorTag|\.ename|\.type|tab_id|next_cb|offset' \
+            "$SRC/ui/home" "$SRC/ui/recommend" "$SRC/api/playlist" "$SRC/data/recommend/playlist" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1600p' || true
+          echo '=== DYNAMIC NAV CONFIG AND ROUTE CLASSES ==='
+          find "$SRC" -type f -name '*.java' \
+            | grep -Ei 'HomeTabConfig|NavigatorTag|Featured|PlayList|Playlist' | sort \
+            | while IFS= read -r file; do
+              echo "--- $file ---"
+              grep -nE 'class |enum |@o\(|@SerializedName|tab_playlist_v2|loadFeatured|loadFollowPostList|filter|ename|type|offset|next_cb|tab_id|recommend|featured|bodan|living' "$file" \
+                | grep -v '@Metadata' | sed -n '1,220p' || true
+            done
+
+      - name: Dump precise home tab dispatch and playlist request models
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          echo '=== HOME TAB DISPATCH AND LIVE ENTRY ==='
+          nl -ba "$SRC/ui/home/FragmentHome.java" | sed -n '1035,1110p;1635,1670p'
+          echo '=== FEATURED FEED VIEW MODEL ==='
+          nl -ba "$SRC/ui/home/featured/FeaturedFeedViewModel.java" | sed -n '1,430p'
+          echo '=== FEATURED SORT ENUM ==='
+          nl -ba "$SRC/ui/home/featured/FeaturedSort.java" | sed -n '1,180p'
+          echo '=== PLAYLIST API WRAPPER AND MODEL ==='
+          for file in \
+            /tmp/pipigx-src/sources/y7/a.java \
+            "$SRC/ui/recommend/playlist/model/PlayListModel.java" \
+            "$SRC/ui/recommend/playlist/model/PlaylistClassifyModel.java" \
+            "$SRC/data/recommend/playlist/FeedPlayListJson.java" \
+            "$SRC/data/recommend/playlist/FeedPlayListClassifyJson.java" \
+            "$SRC/data/recommend/playlist/CurrentPartData.java" \
+            "$SRC/data/recommend/playlist/TopTabConfigItem.java" \
+            "$SRC/data/recommend/playlist/FeaturedPlayListInfo.java" \
+            "$SRC/data/recommend/playlist/RecommendPlayListInfo.java"; do
+            if [ -f "$file" ]; then
+              echo "=== DETAIL SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,420p'
+            fi
+          done
+          echo '=== PLAYLIST API CALL SITE MAP ==='
+          grep -RInE 'loadFeedPlaylistInfo|tab_playlist_v2|currentPartId|tab_type|next_cb|offset|loadFeatured|loadFollowPostList|FeaturedSort|ARG_SORT|ARG_CHANNEL|FragmentFeaturedFeed|FragmentPlayList' \
+            "$SRC/ui/home" "$SRC/ui/recommend/playlist" "$SRC/api/playlist" "$SRC/data/recommend/playlist" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+
+      - name: Resolve home tab fragment routing and playlist card presentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources/cn/xiaochuankeji/zuiyouLite
+          for file in \
+            "$SRC/ui/home/i2.java" \
+            "$SRC/ui/home/featured/FragmentHomeFeatured.java" \
+            "$SRC/ui/home/featured/FragmentFeaturedFeed.java" \
+            "$SRC/ui/recommend/playlist/adapter/PlayListAdapter.java" \
+            "$SRC/ui/recommend/playlist/adapter/PlayListPartAdapter.java" \
+            "$SRC/json/cloud/FolderItem.java" \
+            "$SRC/data/recommend/playlist/PlaylistClassify.java" \
+            "$SRC/api/playlist/PlaylistService.java" \
+            "$SRC/ui/main/dynamic/Source.java" \
+            "$SRC/ui/main/dynamic/SourceType.java"; do
+            if [ -f "$file" ]; then
+              echo "=== HOME ROUTE / PLAYLIST CARD SOURCE: $file ==="
+              nl -ba "$file" | sed -n '1,520p'
+            fi
+          done
+          echo '=== HOME SWITCH / LIVE SOURCE ROUTING ==='
+          nl -ba "$SRC/ui/home/FragmentHome.java" | sed -n '1370,1590p'
+          nl -ba "$SRC/ui/main/dynamic/SourceService.java" | sed -n '45,120p'
+          echo '=== LIVE API / SOURCE / ROUTE REFERENCES ==='
+          grep -RInE 'FragmentFeaturedFeed|FragmentHomeFeatured|FragmentPlayList|mBaseLiveSource|newHomeEnabled|live_card_data|loadLive|LiveService|@o\("/live|room.*list|part_id|tab_playlist_v2|playlistFolderLandingPage|FolderItem' \
+            "$SRC/ui" "$SRC/api" "$SRC/data" "$SRC/json" --include='*.java' \
+            | grep -v '@Metadata' | sed -n '1,1500p' || true
+
+      - name: Dump exact native favorite add and remove request bodies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          for file in "$SRC/z7/e.java" "$SRC/z7/d.java" "$SRC/z7/c.java"; do
+            if [ -f "$file" ]; then
+              echo "=== FULL REQUEST BUILDER: $file ==="
+              nl -ba "$file" | sed -n '1,390p'
+            fi
+          done
+          echo '=== FAVORITE WRITES WITH CALLER CONTEXT ==='
+          grep -RIn -C 22 -E 'collectPost|cancelCollectPost' "$SRC" --include='*.java'             | grep -v '@Metadata' | sed -n '1,520p' || true
+          echo '=== LIVE SOURCE CLASS IMPLEMENTATIONS ==='
+          grep -RInE 'mBaseLiveSource[[:space:]]*=|sourceLive[[:space:]]*=|class .*Live.*Source|implements Source|new .*Live.*Source|loadLive|LiveService|@o\("/live'             "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,600p' || true
+
+      - name: Inspect playlist folder payload models and live API bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== PLAYLIST FOLDER REQUEST BUILDER ==='
+          nl -ba "$APP/api/cloudvideo/a.java" | sed -n '1,180p'
+          echo '=== PLAYLIST FOLDER RESPONSE MODELS ==='
+          for file in \
+            "$APP/json/cloud/FolderBean.java" \
+            "$APP/json/cloud/FolderItem.java" \
+            "$APP/json/cloud/FolderItemListJson.java" \
+            "$APP/data/cloudvideo/CloudVideoBean.java" \
+            "$APP/data/cloudvideo/CloudVideoListBean.java" \
+            "$APP/data/recommend/playlist/FeedPlayListJson.java" \
+            "$APP/data/recommend/playlist/CurrentPartData.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,260p'
+            fi
+          done
+          echo '=== PLAYLIST ITEM CLICK / FOLDER DETAIL CALLERS ==='
+          grep -RInE 'playlistFolderLandingPage|playlist_folder_landing_page|getFolder\(\)|getFirstCloudVideo|FolderItem' \
+            "$APP/ui/recommend/playlist" "$APP/ui/follow/search/playlistSquare" "$APP/api/cloudvideo" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== LIVE MODULE FILE INVENTORY ==='
+          find "$SRC/cn/xiaochuankeji/live" -type f -name '*.java' 2>/dev/null | sort | sed -n '1,500p' || true
+          echo '=== LIVE MODULE NETWORK ANNOTATIONS AND SERVICE REFERENCES ==='
+          grep -RInE '@o\(|@GET|@POST|interface .*Service|class .*Service|class .*Repository|interface .*Repository|Retrofit|baseUrl|/live|/room|/square' \
+            "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1500p' || true
+
+      - name: Dump playlist detail request builders and live feed source wiring
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== CLOUD VIDEO REQUEST BUILDER METHODS ==='
+          nl -ba "$APP/api/cloudvideo/a.java" | sed -n '70,130p'
+          echo '=== PLAYLIST LANDING PAGE CALL SITES ==='
+          grep -RIn -C 18 -E 'playlistFolderLandingPage\(|playlist_folder_landing_page|playlistCategoryFolderList\(|playlistFolderList\(' \
+            "$APP" --include='*.java' | grep -v '@Metadata' | sed -n '1,1200p' || true
+          echo '=== PLAYLIST FOLDER / VIDEO FIELD ANNOTATIONS ==='
+          for file in \
+            "$APP/json/cloud/FolderBean.java" \
+            "$APP/json/cloud/FolderItem.java" \
+            "$APP/json/cloud/FolderItemListJson.java" \
+            "$APP/data/cloudvideo/CloudVideoBean.java" \
+            "$APP/data/cloudvideo/CloudVideoListBean.java"; do
+            echo "--- $file ---"
+            grep -nE '@SerializedName|private [^=;]+;' "$file" | sed -n '1,180p'
+          done
+          echo '=== LIVE SOURCE ROUTE / CONSTRUCTOR ==='
+          nl -ba "$APP/ui/main/dynamic/SourceService.java" | sed -n '500,610p'
+          find "$APP/ui/main/dynamic" -type f -name '*.java' -maxdepth 4 -print | sort | sed -n '1,600p'
+          echo '=== LIVE FEED SOURCE IMPLEMENTATION CANDIDATES ==='
+          grep -RInE 'class .*Source|mBaseLiveSource|newHomeEnabled|LiveRoomService|room/recommend|room/index_type' \
+            "$APP/ui/main/dynamic" "$SRC/cn/xiaochuankeji/live/ui/square" "$SRC/cn/xiaochuankeji/live/net/api" \
+            --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1400p' || true
+
+      - name: Resolve live square tab types and room-card parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          LIVE="$SRC/cn/xiaochuankeji/live"
+          echo '=== COMPLETE LIVE SQUARE TAB-TYPE MAPPING ==='
+          nl -ba "$LIVE/ui/square/data/LiveSquare.java" | sed -n '340,620p'
+          echo '=== LIVE TAB ITEM MODEL AND CONSTRUCTORS ==='
+          find "$LIVE" -type f -iname '*LiveTabItem*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,280p'
+          done
+          echo '=== LIVE TAB CONFIG / DEFAULT TAB CONSTRUCTION ==='
+          grep -RInE 'LiveTabItem|squareOfDefault|setTabItem|tabType|tab_type|tab_name|tabName|type.*next_cb' "$LIVE" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1000p' || true
+          echo '=== LIVE SQUARE ITEM VALIDATION AND JSON CARD KEYS ==='
+          nl -ba "$LIVE/ui/square/data/LiveSquareItem.java" | sed -n '60,150p'
+          echo '=== LIVE TAB TYPE RESPONSE / CONFIG DTO FIELDS ==='
+          grep -RInE '@SerializedName|class .*Tab|tabType|tab_type|type;' "$LIVE/ui/square" "$LIVE/net/data" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== LIVE API SERVICE BASE AND INDEX ENDPOINT ==='
+          nl -ba "$LIVE/net/api/LiveRoomApi.java" | sed -n '110,130p'
+          nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '205,220p;310,326p'
+
+      - name: Trace live stream URL decoding and API request interceptors
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          LIVE="$SRC/cn/xiaochuankeji/live"
+          echo '=== LIVE PLAY CHANNEL URL DECODER ==='
+          find "$LIVE" -path '*/utils/z.java' -print -exec sh -c 'nl -ba "$1" | sed -n "1,280p"' _ {} \;
+          echo '=== AUTH PLAY URI MODEL ==='
+          find "$LIVE" -iname '*AuthPlayUriItem*.java' -print | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,260p'
+          done
+          echo '=== LIVE ROOM API BUILDER ==='
+          nl -ba "$LIVE/net/api/LiveRoomApi.java" | sed -n '1,220p'
+          echo '=== LIVE NETWORK CLIENT / INTERCEPTORS ==='
+          grep -RInE 'hostAddress|X-Xc|X-UUID|ZYP|Interceptor|addInterceptor|RequestInterceptor|OkHttpClient|Retrofit' "$LIVE/net" "$LIVE/bridge" \
+            --include='*.java' | sed -n '1,1100p' || true
+          echo '=== LIVE ROOM SERVICE REQUEST METHODS ==='
+          nl -ba "$LIVE/net/api/LiveRoomService.java" | sed -n '1,380p'
+          echo '=== PLAY CHANNEL URL TRANSFORM HELPER REFERENCES ==='
+          grep -RInE 'play_channels|AuthPlayUriItem|\.playUri|z\.b\(' "$LIVE" --include='*.java' | sed -n '1,900p' || true
+
+      - name: Trace waterfall feed model, request builder, API and response DTO
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          FLOW="$APP/ui/recommend/flow"
+          echo '=== WATERFALL FLOW REQUEST MODEL ==='
+          nl -ba "$FLOW/n.java" | sed -n '1,360p'
+          echo '=== WATERFALL VIEWMODEL ==='
+          nl -ba "$FLOW/FlowFeedViewModel.java" | sed -n '1,280p'
+          echo '=== WATERFALL FRAGMENT ==='
+          nl -ba "$FLOW/FragmentRecommendFlow.java" | sed -n '130,430p'
+          echo '=== FLOW PACKAGE REQUEST / RESPONSE MODEL FILES ==='
+          for file in "$FLOW"/c.java "$FLOW"/DefaultFeedManager.java "$FLOW"/a.java "$FLOW"/b.java; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,320p'
+            fi
+          done
+          echo '=== n.java IMPORTS / SERVICE FIELD TYPE ==='
+          sed -n '1,75p' "$FLOW/n.java"
+          echo '=== API METHOD CANDIDATES FOR FLOW REQUEST ==='
+          grep -RInE 'Observable.*[[:space:]]s\(|Call<.*>[[:space:]]s\(|[[:space:]]s\(String.*Map|[[:space:]]s\(.*HashMap|/index/|/recommend/' "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+          echo '=== FLOW DTOS AND PAGINATION FIELD REFERENCES ==='
+          grep -RInE 'FeedFlow|FlowFeed|flow.*Json|Flow.*Json|next_cb|nextCB|offset|has_more|hasMore|nextPage|pageSize|load_more' "$APP/data" "$APP/json" "$FLOW" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+          echo '=== API ANNOTATIONS WITH FLOW-RELATED ROUTES ==='
+          grep -RInE '@[A-Za-z]+\("[^"]*(flow|recommend|index|feed)' "$APP/api" "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,1800p' || true
+
+      - name: Trace HomeTabConfigJson source and dynamic NavigatorTag delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== DYNAMIC JSON DATASET CLASS ==='
+          nl -ba "$APP/ui/main/dynamic/a.java" | sed -n '1,520p'
+          echo '=== SOURCE FACTORY / LOADER CALLERS ==='
+          for file in "$APP/ui/main/dynamic/SourceService.java" "$APP/ui/main/dynamic/Source.java" "$APP/ui/main/dynamic/w.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              grep -nE 'new Source|SourceLoader|jsonDataSet|HomeTabConfigJson|homeTabConfig|SourceType|mBaseSource|sourceSupplier|load|download|parse|configMd5|\.t\(' "$file" | head -n 600
+            fi
+          done
+          echo '=== ALL HOME TAB CONFIG DATASET ACCESSORS AND MUTATORS ==='
+          grep -RInE 'getHomeTabConfigJson|setHomeTabConfigJson|HomeTabConfigJson|homeTabConfigJson|home_tab_config|homeTabConfig' "$SRC" \
+            --include='*.java' | grep -v '@Metadata' | head -n 1800 || true
+          echo '=== DYNAMIC SOURCE DATASET CONSTRUCTOR CALLS ==='
+          grep -RInE 'new cn\.xiaochuankeji\.zuiyouLite\.ui\.main\.dynamic\.a|new a\(|SourceService\.INSTANCE|SourceService\.c\(|getHomeTabConfigJson' "$SRC/cn/xiaochuankeji/zuiyouLite" \
+            --include='*.java' | grep -v '@Metadata' | head -n 1800 || true
+          echo '=== CONFIG / HOT-CONFIG MODEL FIELDS ==='
+          for file in "$APP/json/config/AppConfigJsonHot.java" "$APP/json/config/AppConfigJsonCold.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              grep -nE '@SerializedName|HomeTabConfig|tab|navigator|main_tab|source|url|md5|version' "$file" | head -n 700
+            fi
+          done
+
+      - name: Trace hot-config invocation and navigation JSON
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== FULL HOT CONFIG MODEL ==='
+          nl -ba "$APP/json/config/AppConfigJsonHot.java" | sed -n '1,240p'
+          echo '=== HOT CONFIG SERVICE INVOCATIONS ==='
+          grep -RInE 'getConfigHot|getConfigCold|ConfigService\.class|ConfigService\)' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,500p' || true
+          echo '=== CONFIG SERVICE OBJECT FACTORIES ==='
+          grep -RInE 'ConfigService|/config/get_hot_config|/config/get_cold_config' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,500p' || true
+          echo '=== SOURCE SERVICE CONFIG ENTRY ==='
+          nl -ba "$APP/ui/main/dynamic/SourceService.java" | sed -n '620,680p'
+          echo '=== CONFIG JSON DECODERS AND CALLBACKS ==='
+          grep -RInE 'AppConfigJsonHot|AppConfigJsonCold|appConfigJsonHot|appConfigJsonCold|configHot|configCold' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,700p' || true
+
+      - name: Resolve hot-config repository and source-loader caller
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== CONFIG REPOSITORY PACKAGE ==='
+          find "$SRC/m7" -maxdepth 2 -type f -name '*.java' -print | sort
+          for file in "$SRC"/m7/*.java; do
+            echo "--- $file ---"
+            nl -ba "$file" | sed -n '1,320p'
+          done
+          echo '=== ALL HOT-CONFIG WRAPPER REFERENCES ==='
+          grep -RInE 'm7\.a|m7\.b|m7\.c|getConfigHot|AppConfigJsonHot|homeTabLive|homeTabNight' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,1200p' || true
+          echo '=== SOURCE SERVICE CONFIG ENTRY AND SETTER ==='
+          nl -ba "$APP/ui/main/dynamic/SourceService.java" | sed -n '600,710p'
+          echo '=== HOT CONFIG REPOSITORY INVOCATION AND CALLBACK TYPES ==='
+          grep -RInE 'getHot\(|getCold\(|hotConfig|hot_config|hotConfigJson|AppConfigJsonHot|ConfigHot' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,1600p' || true
+          echo '=== APP CONFIG JSON PARSING HELPERS ==='
+          grep -RInE 'fromJson\([^;]*(AppConfigJsonHot|ConfigHot)|parse.*AppConfigJsonHot|new AppConfigJsonHot' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,500p' || true
