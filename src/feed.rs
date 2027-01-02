@@ -809,8 +809,8 @@ pub fn build_feed_page(
                     },
                     EntryActionSpec {
                         id: COMMENTS_ACTION_ID.to_owned(),
-                        label: "评论".to_owned(),
-                        icon: Some("message-circle".to_owned()),
+                        label: "_O".to_owned(),
+                        icon: None,
                     },
                 ],
             };
@@ -1749,6 +1749,8 @@ mod tests {
         assert_eq!(page.entries[1].actions[0].label, "复制图片");
         assert_eq!(page.entries[1].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[1].actions[2].id, super::COMMENTS_ACTION_ID);
+        assert_eq!(page.entries[1].actions[2].label, "_O");
+        assert!(page.entries[1].actions[2].icon.is_none());
         assert_eq!(page.entries[1].actions[3].id, super::FAVORITE_ACTION_ID);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
