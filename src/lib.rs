@@ -3856,7 +3856,7 @@ mod tests {
             copy_image_op,
             Id(710),
             Id(711),
-            b"\\x89PNG\\r\\n\\x1a\\n",
+            b"\x89PNG\r\n\x1a\n",
         );
         assert!(matches!(
             image_commands.as_slice(),
