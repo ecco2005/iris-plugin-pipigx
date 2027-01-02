@@ -18,7 +18,7 @@ pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
 pub const PERSONAL_FILTER_ID: &str = "pipi_personal";
-pub const FEED_TABS: [&str; 6] = ["推荐", "图文", "视频", "直播", "皮友拍", "播单"];
+pub const FEED_TABS: [&str; 5] = ["推荐", "图文", "视频", "直播", "播单"];
 
 pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
     match raw {
@@ -790,8 +790,29 @@ pub fn build_feed_page(
     posts: Vec<ParsedPost>,
     next_cursor: String,
     folder_id: Option<String>,
+    account_logged_in: bool,
+    tab: &str,
+) -> (SourcePage, Vec<(String, FeedMedia)>) {
+    build_feed_page_with_tags(
+        posts,
+        next_cursor,
+        folder_id,
+        account_logged_in,
+        tab,
+        &[],
+    )
+}
+
+/// Build a feed page with the server-delivered waterfall NavigatorTags exposed
+/// as selectable categories. The static tabs remain fixed; all waterfall tabs
+/// are dynamic and retain their exact filter/tab_id/title/type identity.
+pub fn build_feed_page_with_tags(
+    posts: Vec<ParsedPost>,
+    next_cursor: String,
+    folder_id: Option<String>,
     _account_logged_in: bool,
     tab: &str,
+    waterfall_tags: &[NavigatorTag],
 ) -> (SourcePage, Vec<(String, FeedMedia)>) {
     // Refresh and account controls live in the top filter bar, not as a row in
     // the recommendation list.
@@ -951,19 +972,28 @@ pub fn build_feed_page(
                     options: {
                         let mut options = FEED_TABS
                             .iter()
-                            .filter(|value| {
-                                !(navigator_tag.is_some() && **value == "皮友拍")
-                            })
                             .map(|value| SelectOption {
                                 value: (*value).to_owned(),
                                 label: (*value).to_owned(),
                             })
                             .collect::<Vec<_>>();
+                        for tag in waterfall_tags.iter().filter(|tag| tag.is_waterfall()) {
+                            let value = tag.selection_value();
+                            if !options.iter().any(|option| option.value == value) {
+                                options.push(SelectOption {
+                                    value,
+                                    label: tag.title.clone(),
+                                });
+                            }
+                        }
                         if let Some(tag) = navigator_tag.as_ref() {
-                            options.push(SelectOption {
-                                value: tab.to_owned(),
-                                label: tag.title.clone(),
-                            });
+                            let value = tag.selection_value();
+                            if !options.iter().any(|option| option.value == value) {
+                                options.push(SelectOption {
+                                    value,
+                                    label: tag.title.clone(),
+                                });
+                            }
                         }
                         options.push(SelectOption {
                             value: REFRESH_ACTION_ID.to_owned(),
@@ -1381,7 +1411,14 @@ mod tests {
         );
         assert_eq!(super::normalize_feed_selection(Some(&selection)), selection);
         assert_eq!(super::display_feed_tab(&selection), "皮友拍");
-        let (page, _) = super::build_feed_page(Vec::new(), "waterfall:up:1".into(), None, false, &selection);
+        let (page, _) = super::build_feed_page_with_tags(
+            Vec::new(),
+            "waterfall:up:1".into(),
+            None,
+            false,
+            &selection,
+            std::slice::from_ref(&tag),
+        );
         assert_eq!(page.title, "皮皮搞笑 · 皮友拍");
         assert_eq!(page.filters[0].selected.as_deref(), Some(selection.as_str()));
         assert!(page.filters[0].options.iter().any(|option|
@@ -1393,6 +1430,49 @@ mod tests {
             ("down", "waterfall:up:1".to_owned())
         );
         assert!(super::feed_page_request("皮友拍", None).is_err());
+    }
+
+    #[test]
+    fn waterfall_filter_options_include_all_server_tags_and_exclude_static_placeholder() {
+        let tags = vec![
+            super::NavigatorTag {
+                tab_id: 991,
+                ename: "creator_channel".into(),
+                title: "皮友拍".into(),
+                kind: "waterfall".into(),
+            },
+            super::NavigatorTag {
+                tab_id: 992,
+                ename: "campus_channel".into(),
+                title: "校园".into(),
+                kind: "waterfall".into(),
+            },
+            super::NavigatorTag {
+                tab_id: 993,
+                ename: "video".into(),
+                title: "视频配置".into(),
+                kind: "recommend".into(),
+            },
+        ];
+        let (page, _) = super::build_feed_page_with_tags(
+            Vec::new(),
+            "down:1".into(),
+            None,
+            false,
+            "推荐",
+            &tags,
+        );
+        let options = &page.filters[0].options;
+        assert!(options.iter().any(|option|
+            option.value == tags[0].selection_value() && option.label == "皮友拍"));
+        assert!(options.iter().any(|option|
+            option.value == tags[1].selection_value() && option.label == "校园"));
+        assert!(!options.iter().any(|option| option.value == "皮友拍"));
+        assert!(!options.iter().any(|option| option.value == tags[2].selection_value()));
+        assert_eq!(
+            options.iter().filter(|option| option.value == tags[0].selection_value()).count(),
+            1
+        );
     }
 
     #[test]
