@@ -495,3 +495,35 @@ jobs:
           grep -RIn -C 22 -E 'collectPost|cancelCollectPost' "$SRC" --include='*.java'             | grep -v '@Metadata' | sed -n '1,520p' || true
           echo '=== LIVE SOURCE CLASS IMPLEMENTATIONS ==='
           grep -RInE 'mBaseLiveSource[[:space:]]*=|sourceLive[[:space:]]*=|class .*Live.*Source|implements Source|new .*Live.*Source|loadLive|LiveService|@o\("/live'             "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,600p' || true
+
+      - name: Inspect playlist folder payload models and live API bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== PLAYLIST FOLDER REQUEST BUILDER ==='
+          nl -ba "$APP/api/cloudvideo/a.java" | sed -n '1,180p'
+          echo '=== PLAYLIST FOLDER RESPONSE MODELS ==='
+          for file in \
+            "$APP/json/cloud/FolderBean.java" \
+            "$APP/json/cloud/FolderItem.java" \
+            "$APP/json/cloud/FolderItemListJson.java" \
+            "$APP/data/cloudvideo/CloudVideoBean.java" \
+            "$APP/data/cloudvideo/CloudVideoListBean.java" \
+            "$APP/data/recommend/playlist/FeedPlayListJson.java" \
+            "$APP/data/recommend/playlist/CurrentPartData.java"; do
+            if [ -f "$file" ]; then
+              echo "--- $file ---"
+              nl -ba "$file" | sed -n '1,260p'
+            fi
+          done
+          echo '=== PLAYLIST ITEM CLICK / FOLDER DETAIL CALLERS ==='
+          grep -RInE 'playlistFolderLandingPage|playlist_folder_landing_page|getFolder\(\)|getFirstCloudVideo|FolderItem' \
+            "$APP/ui/recommend/playlist" "$APP/ui/follow/search/playlistSquare" "$APP/api/cloudvideo" \
+            --include='*.java' | grep -v '@Metadata' | sed -n '1,900p' || true
+          echo '=== LIVE MODULE FILE INVENTORY ==='
+          find "$SRC/cn/xiaochuankeji/live" -type f -name '*.java' 2>/dev/null | sort | sed -n '1,500p' || true
+          echo '=== LIVE MODULE NETWORK ANNOTATIONS AND SERVICE REFERENCES ==='
+          grep -RInE '@o\(|@GET|@POST|interface .*Service|class .*Service|class .*Repository|interface .*Repository|Retrofit|baseUrl|/live|/room|/square' \
+            "$SRC/cn/xiaochuankeji/live" --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,1500p' || true
