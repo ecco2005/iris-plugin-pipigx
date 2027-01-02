@@ -247,6 +247,63 @@ async function main() {
   assert.equal(page.filters[1].options.at(-1).value, 'manage_pipigx_account');
   assert.equal(page.next_page, 'down:1');
 
+  // Selecting the dynamic 皮友拍 placeholder must fetch the Android hot config
+  // before issuing the same /index/recommend route with the native waterfall tag.
+  const waterfallBrowse = callEvent(windowEvent({
+    event: 'source_browse', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_tab: '皮友拍' },
+  }), 'WaterfallCategoryBrowse');
+  assert.deepEqual(waterfallBrowse, []);
+  const hotConfigStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/config/get_hot_config'),
+    'native hot-config HttpStart',
+  );
+  assert.equal(hotConfigStart.task.method, 'POST');
+  const hotConfigRead = completeHttpStart(
+    hotConfigStart.id, hotConfigStart.task.url, 9101, 'HotConfigHttpStartCompleted',
+  );
+  completeRead(
+    hotConfigRead.id, 9101,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      hot_config: JSON.stringify({
+        config: {
+          homeTab: {
+            items: [
+              { ename: 'creator_channel', tab_id: 991, name: '皮友拍', type: 'waterfall' },
+              { ename: 'campus_channel', tab_id: 992, name: '校园', type: 'waterfall' },
+            ],
+          },
+        },
+      }),
+    })),
+    'HotConfigBodyCompleted',
+  );
+  const waterfallFeedStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
+    'native waterfall /index/recommend HttpStart',
+  );
+  assert.equal(waterfallFeedStart.task.method, 'POST');
+  const waterfallFeedRead = completeHttpStart(
+    waterfallFeedStart.id, waterfallFeedStart.task.url, 9102, 'WaterfallFeedHttpStartCompleted',
+  );
+  const waterfallPageCommands = completeRead(
+    waterfallFeedRead.id, 9102,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      data: { list: [], next_cb: '', topic_card: [], topic_recommend: null },
+    })),
+    'WaterfallFeedBodyCompleted',
+  );
+  assert.equal(waterfallPageCommands.length, 1);
+  assert.equal(waterfallPageCommands[0].command, 'provide_source_page');
+  assert.equal(waterfallPageCommands[0].page.title, '皮皮搞笑 · 皮友拍');
+  assert.ok(waterfallPageCommands[0].page.filters[0].options.some(
+    option => option.label === '校园' && option.value.startsWith('navtag:'),
+  ));
+  assert.equal(waterfallPageCommands[0].page.next_page, 'waterfall:up:1');
+
   // Opening comments and returning to the root restores the exact feed snapshot.
   const feedRequestCountBeforeComments = submittedTasks.filter(x =>
     x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
