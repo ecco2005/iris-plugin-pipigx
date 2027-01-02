@@ -1489,7 +1489,7 @@ impl Plugin {
                     json!({
                         "next_cb": next_cb,
                         "mid": guest.mid,
-                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+                        "c_types": [1, 2],
                         "scenes_type": 4
                     }),
                 )
