@@ -1331,17 +1331,6 @@ impl Plugin {
                 &selection,
             );
         }
-        let timestamp = match feed::timestamp_ms(host) {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                return Ok(vec![source_error(
-                    request_id,
-                    format!("读取 Iris 系统时间失败：{error:?}"),
-                    SourceErrorKind::Network,
-                    None,
-                )]);
-            }
-        };
         let waterfall_tag = feed::NavigatorTag::from_selection_value(tab);
         if tab == "皮友拍" && waterfall_tag.is_none() {
             return Ok(vec![source_error(
@@ -1352,7 +1341,7 @@ impl Plugin {
             )]);
         }
         let body = if let Some(tag) = waterfall_tag.as_ref() {
-            match feed::waterfall_request_body(&guest, tag, direction, 0, timestamp) {
+            match feed::waterfall_request_body(tag, direction, 0) {
                 Ok(body) => body,
                 Err(message) => {
                     return Ok(vec![source_error(
@@ -1364,6 +1353,17 @@ impl Plugin {
                 }
             }
         } else {
+            let timestamp = match feed::timestamp_ms(host) {
+                Ok(timestamp) => timestamp,
+                Err(error) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        format!("读取 Iris 系统时间失败：{error:?}"),
+                        SourceErrorKind::Network,
+                        None,
+                    )]);
+                }
+            };
             feed::recommend_request_body(&guest, session_id, direction, tab, timestamp)
         };
         Self::begin_encrypted_http(
