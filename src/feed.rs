@@ -41,6 +41,7 @@ pub const LIKED_FOLDER_ID: &str = "__pipigx_my_likes__";
 pub const LIKED_POSTS_FOLDER_ID: &str = "__pipigx_my_liked_posts__";
 pub const LIKED_REVIEWS_FOLDER_ID: &str = "__pipigx_my_liked_reviews__";
 pub const FAVORITES_FOLDER_ID: &str = "__pipigx_my_favorites__";
+pub const FOLLOWING_FOLDER_ID: &str = "__pipigx_my_following__";
 pub const HISTORY_FOLDER_ID: &str = "__pipigx_play_history__";
 pub const COMMENTS_FOLDER_PREFIX: &str = "comments:";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
