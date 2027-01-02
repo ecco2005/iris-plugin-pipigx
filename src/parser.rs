@@ -2163,7 +2163,7 @@ mod tests {
                     },
                     { "id": 80002, "mid": 0, "title": "无效房间" }
                 ],
-                "next_cb": "{\\"more\\":1,\\"cursor\\":\\"next-2\\"}"
+                                "next_cb": r#"{"more":1,"cursor":"next-2"}"#
             }
         });
         let page = super::parse_live_square_response(&raw).unwrap();
@@ -2178,7 +2178,7 @@ mod tests {
             Some("https://liveplay.ippzone.com/live/80001.flv")
         );
         assert!(page.has_more);
-        assert_eq!(page.next_cursor.as_deref(), Some("{\\"more\\":1,\\"cursor\\":\\"next-2\\"}"));
+                assert_eq!(page.next_cursor.as_deref(), Some(r#"{"more":1,"cursor":"next-2"}"#));
     }
 
     #[test]
