@@ -233,7 +233,7 @@ async function main() {
   assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
   assert.deepEqual(page.filters[0].options.map(option => option.label),
-    ['推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
+    ['推荐', '图文', '视频', '直播', '播单', '刷新列表']);
   assert.equal(page.filters[0].selected, '推荐');
   assert.equal(page.filters[1].id, 'pipi_personal');
   assert.equal(page.filters[1].label, '我的');
