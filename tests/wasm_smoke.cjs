@@ -456,13 +456,21 @@ async function main() {
     waterfallFeedRead.id, 9102,
     Buffer.from(JSON.stringify({
       ret: 1,
-      data: { list: [], next_cb: '', topic_card: null, tips: '', topic_rec_index: 0, topic_recommend: [] },
+      data: { list: [
+        {
+          id: 223,
+          content: '瀑布流测试图片',
+          member: { name: '皮友' },
+          imgs: [{ id: 9223, video: 0, url: 'https://file.ippzone.com/img/view/id/9223.jpg' }],
+        },
+      ], next_cb: '', topic_card: null, tips: '', topic_rec_index: 0, topic_recommend: [] },
     })),
     'WaterfallFeedBodyCompleted',
   );
   assert.equal(waterfallPageCommands.length, 1);
   assert.equal(waterfallPageCommands[0].command, 'provide_source_page', JSON.stringify(waterfallPageCommands[0]));
   assert.equal(waterfallPageCommands[0].page.title, '皮皮搞笑 · 皮友拍');
+  assert.equal(waterfallPageCommands[0].page.entries[0].kind, 'photo');
   assert.ok(waterfallPageCommands[0].page.filters[0].options.some(
     option => option.label === '校园' && option.value.startsWith('navtag:'),
   ));
