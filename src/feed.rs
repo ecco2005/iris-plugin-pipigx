@@ -34,6 +34,8 @@ pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
 pub const COPY_IMAGE_ACTION_ID: &str = "copy_image_url";
 pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
 pub const COMMENTS_ACTION_ID: &str = "open_post_comments";
+pub const FAVORITE_ACTION_ID: &str = "favorite_post";
+pub const UNFAVORITE_ACTION_ID: &str = "unfavorite_post";
 pub const ACCOUNT_ACTION_ID: &str = "manage_pipigx_account";
 pub const ACCOUNT_ENTRY_ID: &str = "__pipigx_account__";
 pub const REFRESH_FOLDER_ID: &str = "__refresh_recommendations__";
@@ -118,6 +120,23 @@ pub fn favorites_request_body(mid: u64, next_cb: &str) -> String {
         "scenes_type": 4
     })
     .to_string()
+}
+
+/// Mirror z7.e.l(PostDataBean, folder, page, from_page, cur_page) from the
+/// Android client. The desktop plugin has no native Android navigation context,
+/// so it labels the originating page as "other" and does not attach a folder.
+pub fn favorite_add_request_fields(post_id: u64) -> Value {
+    json!({
+        "pid": post_id,
+        "page": "other",
+        "from_page": "other",
+        "cur_page": "other"
+    })
+}
+
+/// Mirror z7.e.d(PostDataBean), used by the native client to remove a favorite.
+pub fn favorite_remove_request_fields(post_id: u64) -> Value {
+    json!({"pid": post_id})
 }
 
 /// The Android FollowPostModel delegates to z7.d.i(offset), which sends these
@@ -599,6 +618,53 @@ pub fn build_feed_page(
             };
             let referer = format!("https://h5.ippzone.com/pp/post/{}", post.id);
             let thumb_url = media.cover.as_deref().unwrap_or(&media.url);
+            let mut actions = match media.kind {
+                MediaKind::Video => vec![
+                    EntryActionSpec {
+                        id: SHARE_VIDEO_ACTION_ID.to_owned(),
+                        label: "复制视频直链".to_owned(),
+                        icon: Some("share".to_owned()),
+                    },
+                    EntryActionSpec {
+                        id: SHARE_POST_ACTION_ID.to_owned(),
+                        label: "复制原帖链接".to_owned(),
+                        icon: Some("link".to_owned()),
+                    },
+                    EntryActionSpec {
+                        id: COMMENTS_ACTION_ID.to_owned(),
+                        label: "评论".to_owned(),
+                        icon: Some("message-circle".to_owned()),
+                    },
+                ],
+                MediaKind::Image => vec![
+                    EntryActionSpec {
+                        id: COPY_IMAGE_ACTION_ID.to_owned(),
+                        label: "复制图片".to_owned(),
+                        icon: Some("image".to_owned()),
+                    },
+                    EntryActionSpec {
+                        id: SHARE_POST_ACTION_ID.to_owned(),
+                        label: "复制原帖链接".to_owned(),
+                        icon: Some("link".to_owned()),
+                    },
+                    EntryActionSpec {
+                        id: COMMENTS_ACTION_ID.to_owned(),
+                        label: "评论".to_owned(),
+                        icon: Some("message-circle".to_owned()),
+                    },
+                ],
+            };
+            let is_favorites_list = folder_id.as_deref() == Some(FAVORITES_FOLDER_ID);
+            actions.push(EntryActionSpec {
+                id: if is_favorites_list {
+                    UNFAVORITE_ACTION_ID
+                } else {
+                    FAVORITE_ACTION_ID
+                }
+                .to_owned(),
+                label: if is_favorites_list { "取消收藏" } else { "收藏" }.to_owned(),
+                icon: Some("star".to_owned()),
+            });
             entries.push(SourceEntry {
                 playback_id: None,
                 details: Some(MediaDetails {
@@ -624,42 +690,7 @@ pub fn build_feed_page(
                 badge: Some(label.to_owned()),
                 description: (!post_text.is_empty()).then(|| post_text.clone()),
                 watched_ratio: None,
-                actions: match media.kind {
-                    MediaKind::Video => vec![
-                        EntryActionSpec {
-                            id: SHARE_VIDEO_ACTION_ID.to_owned(),
-                            label: "复制视频直链".to_owned(),
-                            icon: Some("share".to_owned()),
-                        },
-                        EntryActionSpec {
-                            id: SHARE_POST_ACTION_ID.to_owned(),
-                            label: "复制原帖链接".to_owned(),
-                            icon: Some("link".to_owned()),
-                        },
-                        EntryActionSpec {
-                            id: COMMENTS_ACTION_ID.to_owned(),
-                            label: "评论".to_owned(),
-                            icon: Some("message-circle".to_owned()),
-                        },
-                    ],
-                    MediaKind::Image => vec![
-                        EntryActionSpec {
-                            id: COPY_IMAGE_ACTION_ID.to_owned(),
-                            label: "复制图片".to_owned(),
-                            icon: Some("image".to_owned()),
-                        },
-                        EntryActionSpec {
-                            id: SHARE_POST_ACTION_ID.to_owned(),
-                            label: "复制原帖链接".to_owned(),
-                            icon: Some("link".to_owned()),
-                        },
-                        EntryActionSpec {
-                            id: COMMENTS_ACTION_ID.to_owned(),
-                            label: "评论".to_owned(),
-                            icon: Some("message-circle".to_owned()),
-                        },
-                    ],
-                },
+                actions,
                 playable_folder: false,
             });
             cached.push((
@@ -959,6 +990,19 @@ mod tests {
         assert_eq!(fields["part_id"], 0);
         assert_eq!(fields["offset"], 0);
         assert_eq!(fields.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn favorite_write_fields_match_android_post_operation_model() {
+        let add = super::favorite_add_request_fields(12345);
+        assert_eq!(add["pid"], 12345);
+        assert_eq!(add["page"], "other");
+        assert_eq!(add["from_page"], "other");
+        assert_eq!(add["cur_page"], "other");
+        assert_eq!(add.as_object().unwrap().len(), 4);
+
+        let remove = super::favorite_remove_request_fields(12345);
+        assert_eq!(remove, json!({"pid": 12345}));
     }
 
     #[test]
