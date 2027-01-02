@@ -221,12 +221,14 @@ async function main() {
     { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
     { id: 'open_post_comments', label: '评论：这条评论值得一看', icon: 'message-circle' },
+    { id: 'favorite_post', label: '收藏', icon: 'star' },
   ]);
   assert.equal(page.entries[1].kind, 'photo');
   assert.deepEqual(page.entries[1].actions, [
     { id: 'copy_image_url', label: '复制图片', icon: 'image' },
     { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
     { id: 'open_post_comments', label: '评论', icon: 'message-circle' },
+    { id: 'favorite_post', label: '收藏', icon: 'star' },
   ]);
   assert.equal(page.filters.length, 2);
   assert.equal(page.filters[0].id, 'pipi_tab');
