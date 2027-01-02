@@ -643,19 +643,33 @@ impl NavigatorTag {
 /// model exposes them through config.homeTab.items; builds that wrap the same
 /// navigation collection under tabbar.items are accepted as well.
 pub fn parse_waterfall_tags(raw: &Value) -> Vec<NavigatorTag> {
+    // ConfigService.getConfigHot returns an envelope whose hot_config member
+    // is itself the serialized AppConfigJsonHot document.
+    let parsed_hot_config;
+    let config = if let Some(encoded) = raw
+        .get("hot_config")
+        .or_else(|| raw.pointer("/data/hot_config"))
+        .and_then(Value::as_str)
+    {
+        let Ok(parsed) = iris_plugin_sdk::serde_json::from_str::<Value>(encoded) else {
+            return Vec::new();
+        };
+        parsed_hot_config = parsed;
+        &parsed_hot_config
+    } else {
+        raw
+    };
     let paths = [
-        "/data/config/homeTab/items",
-        "/data/config/tabbar/items",
         "/config/homeTab/items",
         "/config/tabbar/items",
-        "/data/homeTab/items",
-        "/data/tabbar/items",
+        "/data/config/homeTab/items",
+        "/data/config/tabbar/items",
         "/homeTab/items",
         "/tabbar/items",
     ];
     let items = paths
         .iter()
-        .find_map(|path| raw.pointer(path).and_then(Value::as_array));
+        .find_map(|path| config.pointer(path).and_then(Value::as_array));
     let Some(items) = items else {
         return Vec::new();
     };
@@ -745,7 +759,9 @@ pub fn feed_page_request(
     {
         waterfall_page_request(cursor)
     } else if selection == "皮友拍" {
-        Err("皮友拍需要服务端下发的 waterfall NavigatorTag，不能回退到普通推荐")
+        // This is a navigation placeholder only. begin_recommend_feed fetches
+        // the native hot-config NavigatorTag before issuing any feed request.
+        waterfall_page_request(cursor)
     } else {
         recommend_page_request(cursor)
     }
@@ -1477,6 +1493,11 @@ mod tests {
             }
         });
         assert_eq!(super::parse_waterfall_tags(&alternate).len(), 1);
+        let wrapped = json!({
+            "ret": 1,
+            "hot_config": "{\\"config\\":{\\"homeTab\\":{\\"items\\":[{\\"ename\\":\\"creator_channel\\",\\"tab_id\\":991,\\"name\\":\\"皮友拍\\",\\"type\\":\\"waterfall\\"}]}}}"
+        });
+        assert_eq!(super::parse_waterfall_tags(&wrapped).len(), 1);
         assert!(super::parse_waterfall_tags(&json!({"data":{}})).is_empty());
     }
 
@@ -1513,7 +1534,10 @@ mod tests {
             super::feed_page_request(&selection, None).unwrap(),
             ("down", "waterfall:up:1".to_owned())
         );
-        assert!(super::feed_page_request("皮友拍", None).is_err());
+        assert_eq!(
+            super::feed_page_request("皮友拍", None).unwrap(),
+            ("down", "waterfall:up:1".to_owned())
+        );
     }
 
     #[test]
