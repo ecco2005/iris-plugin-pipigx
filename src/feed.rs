@@ -170,6 +170,11 @@ pub fn live_square_request_fields(tab_type: u32, next_cb: Option<&str>) -> Value
     fields
 }
 
+/// AuthPlayUriItem.refreshAuthUri() requests a fresh stream using this exact body.
+pub fn live_stream_request_fields(mid: u64) -> Value {
+    json!({ "mid": mid, "type": 2 })
+}
+
 /// The Android cloud-video wrapper sends the playlist owner's mid together
 /// with the folder id and opaque next_cb cursor to its landing-page endpoint.
 pub fn playlist_folder_request_fields(mid: u64, fid: u64, next_cb: &str) -> Value {
@@ -870,6 +875,98 @@ pub fn build_playlist_folder_page(
     (page, cached)
 }
 
+/// Build native live-square room rows. Live rooms use a separate stream
+/// authorization request at playback time and never expose post actions.
+pub fn build_live_square_page(
+    rooms: Vec<crate::parser::ParsedLiveRoom>,
+    next_cursor: Option<String>,
+    has_more: bool,
+    account_logged_in: bool,
+) -> (SourcePage, Vec<(String, FeedMedia)>) {
+    let (mut page, _) = build_feed_page(
+        Vec::new(),
+        String::new(),
+        None,
+        account_logged_in,
+        "直播",
+    );
+    page.title = "皮皮搞笑 · 直播".to_owned();
+    page.authenticated = false;
+    page.auth_hint = Some("开始播放时会重新获取直播流地址，避免使用过期地址。".to_owned());
+    page.next_page = if has_more {
+        next_cursor.filter(|cursor| !cursor.is_empty())
+    } else {
+        None
+    };
+
+    let mut cached = Vec::new();
+    let mut seen = BTreeSet::new();
+    for room in rooms {
+        let entry_id = format!("live:{}:{}", room.id, room.mid);
+        if !seen.insert(entry_id.clone()) {
+            continue;
+        }
+        let title = crate::parser::sanitize_source_text(&room.title, 512, true);
+        let author = room
+            .author
+            .as_deref()
+            .map(|name| crate::parser::sanitize_source_text(name, 256, true))
+            .filter(|name| !name.is_empty());
+        let subtitle = match (author.as_deref(), room.heat) {
+            (Some(name), heat) if heat > 0 => Some(format!("{name} · 热度 {heat}")),
+            (Some(name), _) => Some(name.to_owned()),
+            (None, heat) if heat > 0 => Some(format!("热度 {heat}")),
+            _ => None,
+        };
+        let referer = "https://h5.ippzone.com/".to_owned();
+        let cover = room.cover.clone();
+        page.entries.push(SourceEntry {
+            playback_id: None,
+            details: Some(MediaDetails {
+                creator: author.clone(),
+                collection: None,
+                cover: None,
+                cover_revision: None,
+                unavailable_reason: None,
+            }),
+            id: entry_id.clone(),
+            name: if title.is_empty() { format!("直播间 {}", room.id) } else { title.clone() },
+            kind: SourceEntryKind::Video,
+            size: None,
+            modified_secs: None,
+            duration: None,
+            subtitle,
+            variants: Vec::new(),
+            thumbnail: cover.as_ref().map(|url| RemoteResource {
+                url: url.clone(),
+                headers: vec![("Referer".into(), referer.clone())],
+                origin_grant: None,
+            }),
+            badge: Some("直播".to_owned()),
+            description: Some("点击播放后自动刷新直播地址".to_owned()),
+            watched_ratio: None,
+            actions: Vec::new(),
+            playable_folder: false,
+        });
+        cached.push((
+            entry_id,
+            FeedMedia {
+                post_id: format!("live-room:{}", room.id),
+                media_id: format!("live-mid:{}", room.mid),
+                index: 0,
+                url: room.initial_stream_url.unwrap_or_default(),
+                cover,
+                title,
+                description: "皮皮搞笑直播".to_owned(),
+                author,
+                kind: MediaKind::Video,
+                referer,
+            },
+        ));
+    }
+    (page, cached)
+}
+
 pub fn build_playlist_catalog_page(
     folders: Vec<crate::parser::ParsedPlaylistFolder>,
     next_offset: u64,
@@ -1124,6 +1221,39 @@ mod tests {
         assert_eq!(fields["part_id"], 0);
         assert_eq!(fields["offset"], 0);
         assert_eq!(fields.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn live_stream_request_matches_native_auth_uri_refresh() {
+        assert_eq!(super::live_stream_request_fields(828172), json!({"mid": 828172, "type": 2}));
+    }
+
+    #[test]
+    fn live_square_builder_creates_room_rows_without_post_actions() {
+        let (page, cached) = super::build_live_square_page(
+            vec![crate::parser::ParsedLiveRoom {
+                id: "80001".into(),
+                mid: "828172".into(),
+                title: "周末闲聊".into(),
+                author: Some("主播甲".into()),
+                cover: Some("https://file.ippzone.com/live/cover.jpg".into()),
+                heat: 12345,
+                initial_stream_url: Some("https://liveplay.ippzone.com/live/room.flv".into()),
+            }],
+            Some("live-next-2".into()),
+            true,
+            false,
+        );
+        assert_eq!(page.title, "皮皮搞笑 · 直播");
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Video);
+        assert_eq!(page.entries[0].name, "周末闲聊");
+        assert_eq!(page.entries[0].badge.as_deref(), Some("直播"));
+        assert!(page.entries[0].actions.is_empty());
+        assert_eq!(page.next_page.as_deref(), Some("live-next-2"));
+        assert_eq!(cached[0].1.media_id, "live-mid:828172");
+        assert_eq!(cached[0].1.post_id, "live-room:80001");
+        assert_eq!(cached[0].1.url, "https://liveplay.ippzone.com/live/room.flv");
     }
 
     #[test]
