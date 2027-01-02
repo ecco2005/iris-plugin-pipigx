@@ -13,6 +13,7 @@ const streams = new Map();
 const pending = [];
 const httpSummary = [];
 let waterfallSelection = null;
+let probePhase = 'bootstrap';
 
 function viewBytes(ptr, len) {
   return Buffer.from(new Uint8Array(memory.buffer, ptr, len));
@@ -170,6 +171,7 @@ async function processTask(row) {
     const contentType = header(response.headers, 'content-type');
     const protocol = header(response.headers, 'x-xc-proto-res');
     const summary = {
+      phase: probePhase,
       method: task.method || 'GET',
       path,
       status: response.status,
@@ -245,6 +247,7 @@ async function main() {
 
   let count = await drainPending('initial recommendation');
   if (waterfallSelection) {
+    probePhase = 'waterfall';
     console.log('LIVE_WATERFALL_SELECTION ' + waterfallSelection);
     showCommands(callEvent(windowEvent({
       event: 'source_browse', request_id: '101', source_id: 'recommend',
