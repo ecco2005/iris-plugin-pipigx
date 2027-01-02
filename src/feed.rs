@@ -1184,22 +1184,25 @@ mod tests {
             Some("登录 / 切换账号")
         );
         assert!(page.filters.iter().all(|filter| filter.required));
-        assert_eq!(page.entries[0].actions.len(), 3);
+        assert_eq!(page.entries[0].actions.len(), 4);
         assert_eq!(page.entries[0].actions[0].id, super::SHARE_VIDEO_ACTION_ID);
         assert_eq!(page.entries[0].actions[0].label, "复制视频直链");
         assert_eq!(page.entries[0].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[0].actions[1].label, "复制原帖链接");
         assert_eq!(page.entries[0].actions[2].id, super::COMMENTS_ACTION_ID);
         assert_eq!(page.entries[0].actions[2].label, "评论");
+        assert_eq!(page.entries[0].actions[3].id, super::FAVORITE_ACTION_ID);
+        assert_eq!(page.entries[0].actions[3].label, "收藏");
         assert_eq!(
             page.entries[0].actions[2].icon.as_deref(),
             Some("message-circle")
         );
-        assert_eq!(page.entries[1].actions.len(), 3);
+        assert_eq!(page.entries[1].actions.len(), 4);
         assert_eq!(page.entries[1].actions[0].id, super::COPY_IMAGE_ACTION_ID);
         assert_eq!(page.entries[1].actions[0].label, "复制图片");
         assert_eq!(page.entries[1].actions[1].id, super::SHARE_POST_ACTION_ID);
         assert_eq!(page.entries[1].actions[2].id, super::COMMENTS_ACTION_ID);
+        assert_eq!(page.entries[1].actions[3].id, super::FAVORITE_ACTION_ID);
         assert_eq!(media[0].0, "feed:123:9001:0");
         assert_eq!(media[0].1.url, "http://video03.szsttkj.com/video/test.mp4");
     }
