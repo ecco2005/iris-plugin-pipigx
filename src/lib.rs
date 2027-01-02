@@ -45,6 +45,8 @@ struct WindowState {
     guest: Option<feed::GuestIdentity>,
     feed_session_id: Option<String>,
     feed_tab: Option<String>,
+    waterfall_tags: Vec<feed::NavigatorTag>,
+    waterfall_tags_loaded: bool,
     /// Upstream cursor and exact root page to restore when leaving comments/personal pages.
     feed_cursor: Option<String>,
     recommendation_page: Option<SourcePage>,
@@ -113,6 +115,12 @@ struct CommentPreviewBatch {
 enum PendingKind {
     GuestRegister {
         identity: feed::PendingIdentity,
+        direction: String,
+        next_cursor: String,
+        folder_id: Option<String>,
+        tab: String,
+    },
+    HotConfig {
         direction: String,
         next_cursor: String,
         folder_id: Option<String>,
@@ -524,7 +532,7 @@ impl Plugin {
                                             .recommendation_page
                                             .clone()
                                             .unwrap_or_else(|| {
-                                                feed::build_feed_page(
+                                                feed::build_feed_page_with_tags(
                                                     Vec::new(),
                                                     state
                                                         .feed_cursor
@@ -533,6 +541,7 @@ impl Plugin {
                                                     None,
                                                     state.account_logged_in,
                                                     &selected_tab,
+                                                    &state.waterfall_tags,
                                                 )
                                                 .0
                                             });
@@ -1180,6 +1189,43 @@ impl Plugin {
         )
     }
 
+    fn begin_hot_config<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        direction: &str,
+        next_cursor: String,
+        folder_id: Option<String>,
+        tab: &str,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                request_id,
+                "皮皮搞笑会话尚未建立，无法读取首页热配置",
+                SourceErrorKind::Network,
+                None,
+            )]);
+        };
+        // Android m7.a.b(manufacturer) calls ConfigService.getConfigHot;
+        // its Retrofit route is /config/get_hot_config and the body contains
+        // only the manufacturer key before the shared XCP request interceptor.
+        let body = json!({"manufacturer": "Google"}).to_string();
+        Self::begin_encrypted_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/config/get_hot_config", feed::API_BASE),
+            body,
+            PendingKind::HotConfig {
+                direction: direction.to_owned(),
+                next_cursor,
+                folder_id,
+                tab: tab.to_owned(),
+            },
+            guest.mid,
+        )
+    }
+
     fn begin_recommend_feed<H: Host>(
         host: &mut H,
         state: &mut WindowState,
@@ -1245,6 +1291,43 @@ impl Plugin {
             .feed_session_id
             .as_deref()
             .ok_or(ErrorCode::BadState)?;
+        if tab == "皮友拍" {
+            if !state.waterfall_tags_loaded {
+                return Self::begin_hot_config(
+                    host,
+                    state,
+                    request_id,
+                    direction,
+                    next_cursor,
+                    folder_id,
+                    tab,
+                );
+            }
+            let Some(tag) = state
+                .waterfall_tags
+                .iter()
+                .find(|tag| tag.title == "皮友拍" && tag.is_waterfall())
+                .cloned()
+            else {
+                return Ok(vec![source_error(
+                    request_id,
+                    "热配置中没有找到皮友拍对应的 waterfall NavigatorTag",
+                    SourceErrorKind::Config,
+                    None,
+                )]);
+            };
+            let selection = tag.selection_value();
+            state.feed_tab = Some(selection.clone());
+            return Self::begin_recommend_feed(
+                host,
+                state,
+                request_id,
+                direction,
+                next_cursor,
+                folder_id,
+                &selection,
+            );
+        }
         let timestamp = match feed::timestamp_ms(host) {
             Ok(timestamp) => timestamp,
             Err(error) => {
@@ -2707,6 +2790,7 @@ impl Plugin {
             &pending.kind,
             PendingKind::GuestRegister { .. }
                 | PendingKind::RecommendFeed { .. }
+                | PendingKind::HotConfig { .. }
                 | PendingKind::PlaylistCatalog { .. }
                 | PendingKind::PlaylistFolder { .. }
                 | PendingKind::PasswordLogin { .. }
@@ -2788,6 +2872,39 @@ impl Plugin {
                         source_id: feed::SOURCE_ID.to_owned(),
                     },
                 ])
+            }
+            PendingKind::HotConfig {
+                direction,
+                next_cursor,
+                folder_id,
+                tab,
+            } => {
+                let tags = feed::parse_waterfall_tags(&value);
+                let selected = tags
+                    .iter()
+                    .find(|tag| tag.title == "皮友拍" && tag.is_waterfall())
+                    .cloned();
+                state.waterfall_tags = tags;
+                state.waterfall_tags_loaded = true;
+                let Some(tag) = selected else {
+                    return Ok(vec![pending_error(
+                        pending.request_id,
+                        false,
+                        "皮皮搞笑热配置未下发皮友拍 waterfall 标签",
+                        SourceErrorKind::Config,
+                    )]);
+                };
+                let selection = tag.selection_value();
+                state.feed_tab = Some(selection.clone());
+                Self::begin_recommend_feed(
+                    host,
+                    state,
+                    pending.request_id,
+                    &direction,
+                    next_cursor,
+                    folder_id,
+                    &selection,
+                )
             }
             PendingKind::GuestRegister {
                 identity,
@@ -2880,12 +2997,13 @@ impl Plugin {
                 // with direction=down instead of starting over at the same first page.
                 state.feed_cursor = Some(next_cursor.clone());
                 let is_root_page = folder_id.is_none();
-                let (page, cached) = feed::build_feed_page(
+                let (page, cached) = feed::build_feed_page_with_tags(
                     posts,
                     next_cursor,
                     folder_id,
                     state.account_logged_in,
                     &tab,
+                    &state.waterfall_tags,
                 );
                 if is_root_page {
                     let mut snapshot = state
