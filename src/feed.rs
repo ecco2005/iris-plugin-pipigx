@@ -639,6 +639,41 @@ impl NavigatorTag {
     }
 }
 
+/// Extract waterfall menu entries from the hot-config DTO. Android's current
+/// model exposes them through config.homeTab.items; builds that wrap the same
+/// navigation collection under tabbar.items are accepted as well.
+pub fn parse_waterfall_tags(raw: &Value) -> Vec<NavigatorTag> {
+    let paths = [
+        "/data/config/homeTab/items",
+        "/data/config/tabbar/items",
+        "/config/homeTab/items",
+        "/config/tabbar/items",
+        "/data/homeTab/items",
+        "/data/tabbar/items",
+        "/homeTab/items",
+        "/tabbar/items",
+    ];
+    let items = paths
+        .iter()
+        .find_map(|path| raw.pointer(path).and_then(Value::as_array));
+    let Some(items) = items else {
+        return Vec::new();
+    };
+
+    let mut tags = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in items {
+        let Some(tag) = NavigatorTag::from_value(item).filter(NavigatorTag::is_waterfall) else {
+            continue;
+        };
+        let key = format!("{}:{}", tag.tab_id, tag.ename);
+        if seen.insert(key) {
+            tags.push(tag);
+        }
+    }
+    tags
+}
+
 /// Build the native FragmentRecommendFlow request. Its Retrofit service still
 /// calls /index/recommend; the key differences from the standard home feed are
 /// the dynamic NavigatorTag filter/title, scenes_type=10 and this c_types set.
@@ -1407,6 +1442,42 @@ mod tests {
             "title": "推荐",
             "type": "recommend"
         })).unwrap().is_waterfall());
+    }
+
+    #[test]
+    fn waterfall_tags_are_extracted_from_native_hot_config_paths() {
+        let raw = json!({
+            "data": {
+                "config": {
+                    "homeTab": {
+                        "items": [
+                            {"ename":"creator_channel","f18654id":991,"name":"皮友拍","type":"waterfall"},
+                            {"ename":"campus_channel","f18654id":992,"name":"校园","type":"waterfall"},
+                            {"ename":"video","f18654id":3,"name":"视频","type":"recommend"},
+                            {"ename":"creator_channel","f18654id":991,"name":"皮友拍","type":"waterfall"}
+                        ]
+                    }
+                }
+            }
+        });
+        let tags = super::parse_waterfall_tags(&raw);
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].ename, "creator_channel");
+        assert_eq!(tags[0].tab_id, 991);
+        assert_eq!(tags[0].title, "皮友拍");
+        assert_eq!(tags[1].title, "校园");
+
+        let alternate = json!({
+            "config": {
+                "tabbar": {
+                    "items": [
+                        {"ename":"creator_channel","f18654id":"991","name":"皮友拍","type":"waterfall"}
+                    ]
+                }
+            }
+        });
+        assert_eq!(super::parse_waterfall_tags(&alternate).len(), 1);
+        assert!(super::parse_waterfall_tags(&json!({"data":{}})).is_empty());
     }
 
     #[test]
