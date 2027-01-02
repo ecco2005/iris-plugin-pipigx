@@ -18,11 +18,10 @@ pub const SOURCE_ID: &str = "recommend";
 pub const REFRESH_ACTION_ID: &str = "refresh_recommendations";
 pub const FEED_TAB_FILTER_ID: &str = "pipi_tab";
 pub const PERSONAL_FILTER_ID: &str = "pipi_personal";
-pub const FEED_TABS: [&str; 7] = ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"];
+pub const FEED_TABS: [&str; 6] = ["推荐", "图文", "视频", "直播", "皮友拍", "播单"];
 
 pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
     match raw {
-        Some("关注") => "关注",
         Some("图文") => "图文",
         Some("视频") => "视频",
         Some("直播") => "直播",
@@ -454,22 +453,18 @@ pub fn password_login_request_body(
     .to_string()
 }
 
-/// Map the user-visible filter labels to the exact FeedTypeConstants values
-/// used by the Android home feed. The second tuple item is the request "tab"
-/// (mEname); the first is the request "filter" (mType).
-fn native_feed_type(tab: &str) -> (&'static str, &str) {
-    // Android passes NavigatorTag.ename as "filter" and NavigatorTag.name as
-    // "tab". FragmentHome compares ename with FeedTypeConstants.getEname().
+/// Map fixed home tabs to Android FeedTypeConstants: the first field is
+/// getEname() (sent as "filter") and the second is getType() (sent as "tab").
+/// Dynamic channels such as "皮友拍" must be resolved separately from the
+/// server-provided NavigatorTag; they must never silently inherit "all".
+fn native_feed_type(tab: &str) -> Option<(&'static str, &'static str)> {
     match tab {
-        "关注" => ("follow", "关注"),
-        "推荐" => ("all", "推荐"),
-        "图文" => ("imgtxt", "图文"),
-        "视频" => ("video", "视频"),
-        "直播" => ("live", "直播"),
-        "播单" => ("bodan", "播单"),
-        // "皮友拍" is a dynamic/custom NavigatorTag; its native ename is not
-        // included in FeedTypeConstants, so use the recommendation fallback.
-        _ => ("all", tab),
+        "推荐" => Some(("all", "recommend")),
+        "图文" => Some(("imgtxt", "recommend")),
+        "视频" => Some(("video", "recommend")),
+        "直播" => Some(("live", "living")),
+        "播单" => Some(("bodan", "bodan")),
+        _ => None,
     }
 }
 
@@ -480,7 +475,7 @@ pub fn recommend_request_body(
     tab: &str,
     timestamp: u64,
 ) -> String {
-    let (filter, native_tab) = native_feed_type(tab);
+    let (filter, native_tab) = native_feed_type(tab).unwrap_or(("all", "recommend"));
     json!({
         "filter": filter,
         "auto": 0,
@@ -717,6 +712,10 @@ pub fn build_feed_page(
                             label: "插眼".to_owned(),
                         },
                         SelectOption {
+                            value: "following".to_owned(),
+                            label: "关注".to_owned(),
+                        },
+                        SelectOption {
                             value: ACCOUNT_ACTION_ID.to_owned(),
                             label: "登录 / 切换账号".to_owned(),
                         },
@@ -889,12 +888,11 @@ mod tests {
             pw: String::new(),
         };
         for (label, expected_filter, expected_tab) in [
-            ("关注", "follow", "关注"),
-            ("推荐", "all", "推荐"),
-            ("图文", "imgtxt", "图文"),
-            ("视频", "video", "视频"),
-            ("直播", "live", "直播"),
-            ("播单", "bodan", "播单"),
+            ("推荐", "all", "recommend"),
+            ("图文", "imgtxt", "recommend"),
+            ("视频", "video", "recommend"),
+            ("直播", "live", "living"),
+            ("播单", "bodan", "bodan"),
         ] {
             let body: serde_json::Value =
                 serde_json::from_str(&super::recommend_request_body(&guest, "s", "up", label, 1))
@@ -906,7 +904,12 @@ mod tests {
             serde_json::from_str(&super::recommend_request_body(&guest, "s", "up", "直播", 1))
                 .unwrap();
         assert_eq!(live["filter"], "live");
-        assert_eq!(live["tab"], "直播");
+        assert_eq!(live["tab"], "living");
+        let playlist: serde_json::Value =
+            serde_json::from_str(&super::recommend_request_body(&guest, "s", "up", "播单", 1))
+                .unwrap();
+        assert_eq!(playlist["filter"], "bodan");
+        assert_eq!(playlist["tab"], "bodan");
     }
 
     #[test]
@@ -1165,9 +1168,10 @@ mod tests {
     #[test]
     fn feed_tab_normalization_defaults_to_recommend_and_rejects_unknown_values() {
         assert_eq!(super::normalize_feed_tab(None), "推荐");
-        for tab in ["关注", "推荐", "图文", "视频", "直播", "皮友拍", "播单"] {
+        for tab in ["推荐", "图文", "视频", "直播", "皮友拍", "播单"] {
             assert_eq!(super::normalize_feed_tab(Some(tab)), tab);
         }
+        assert_eq!(super::normalize_feed_tab(Some("关注")), "推荐");
         assert_eq!(super::normalize_feed_tab(Some("unknown")), "推荐");
     }
 
