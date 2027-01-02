@@ -123,6 +123,14 @@ enum PendingKind {
         folder_id: Option<String>,
         tab: String,
     },
+    PlaylistCatalog {
+        offset: u64,
+    },
+    PlaylistFolder {
+        folder_id: String,
+        title: String,
+        page_index: u32,
+    },
     Resolve {
         referer: String,
         post_id: String,
@@ -379,6 +387,17 @@ impl Plugin {
                                 }]);
                             }
                             if let Some(folder) = folder_id.as_deref() {
+                                if let Some((_, _, _)) = feed::parse_playlist_folder_id(folder) {
+                                    state.feed_tab = Some("播单".to_owned());
+                                    return Self::begin_feed_browse(
+                                        host,
+                                        state,
+                                        request_id,
+                                        "down",
+                                        page.clone().unwrap_or_default(),
+                                        Some(folder.to_owned()),
+                                    );
+                                }
                                 if let Some(post_id) =
                                     folder.strip_prefix(feed::COMMENTS_FOLDER_PREFIX)
                                 {
@@ -463,6 +482,16 @@ impl Plugin {
                                 if category_selection == Some(feed::REFRESH_ACTION_ID) {
                                     reset_recommendation_session(state);
                                     state.feed_tab = Some(selected_tab.to_owned());
+                                    if selected_tab == "播单" {
+                                        return Self::begin_feed_browse(
+                                            host,
+                                            state,
+                                            request_id,
+                                            "down",
+                                            "0".to_owned(),
+                                            None,
+                                        );
+                                    }
                                     return match feed::recommend_page_request(None) {
                                         Ok((direction, next_cursor)) => Self::begin_feed_browse(
                                             host,
@@ -565,11 +594,13 @@ impl Plugin {
                                 && page.as_deref().is_none_or(str::is_empty)
                                 && state.feed_tab.as_deref() == Some(selected_tab)
                             {
-                                if let Some(cached_page) = state.recommendation_page.clone() {
-                                    return Ok(vec![HostCommand::ProvideSourcePage {
-                                        request_id,
-                                        page: Box::new(cached_page),
-                                    }]);
+                                if selected_tab != "播单" {
+                                    if let Some(cached_page) = state.recommendation_page.clone() {
+                                        return Ok(vec![HostCommand::ProvideSourcePage {
+                                            request_id,
+                                            page: Box::new(cached_page),
+                                        }]);
+                                    }
                                 }
                             }
                             if should_reset_recommendation_session(
@@ -580,6 +611,21 @@ impl Plugin {
                                 reset_recommendation_session(state);
                             }
                             state.feed_tab = Some(selected_tab.to_owned());
+                            if selected_tab == "播单" {
+                                let offset = page
+                                    .as_deref()
+                                    .filter(|value| !value.is_empty())
+                                    .and_then(|value| value.parse::<u64>().ok())
+                                    .unwrap_or(0);
+                                return Self::begin_feed_browse(
+                                    host,
+                                    state,
+                                    request_id,
+                                    "down",
+                                    offset.to_string(),
+                                    None,
+                                );
+                            }
                             match recommendation_page_request(state, page.as_deref()) {
                                 Ok((direction, next_cursor)) => Self::begin_feed_browse(
                                     host,
@@ -1146,6 +1192,24 @@ impl Plugin {
                 None,
             )]);
         };
+        if let Some(folder) = folder_id.as_deref() {
+            if let Some((fid, mid, title)) = feed::parse_playlist_folder_id(folder) {
+                return Self::begin_playlist_folder(
+                    host,
+                    state,
+                    request_id,
+                    folder,
+                    &title,
+                    fid,
+                    mid,
+                    &next_cursor,
+                );
+            }
+        }
+        if tab == "播单" {
+            let offset = next_cursor.parse::<u64>().unwrap_or(0);
+            return Self::begin_playlist_catalog(host, state, request_id, offset);
+        }
         let session_id = state
             .feed_session_id
             .as_deref()
@@ -1172,6 +1236,113 @@ impl Plugin {
                 next_cursor,
                 folder_id,
                 tab: tab.to_owned(),
+            },
+            guest.mid,
+        )
+    }
+
+    fn begin_playlist_catalog<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        offset: u64,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                request_id,
+                "皮皮搞笑会话尚未建立，无法读取播单",
+                SourceErrorKind::Network,
+                None,
+            )]);
+        };
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取播单请求时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
+        };
+        let body = feed::activity_request_body(
+            &guest,
+            timestamp,
+            feed::playlist_request_fields(0, offset),
+        );
+        Self::begin_encrypted_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/misc/tab_playlist_v2", feed::API_BASE),
+            body,
+            PendingKind::PlaylistCatalog { offset },
+            guest.mid,
+        )
+    }
+
+    fn begin_playlist_folder<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        folder_id: &str,
+        title: &str,
+        fid: u64,
+        mid: u64,
+        requested_cursor: &str,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let cursor: Value = if requested_cursor.is_empty() {
+            json!({})
+        } else {
+            match iris_plugin_sdk::serde_json::from_str(requested_cursor) {
+                Ok(value) => value,
+                Err(_) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        "播单分页游标无效",
+                        SourceErrorKind::Config,
+                        None,
+                    )]);
+                }
+            }
+        };
+        let page_index = cursor.get("page").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let next_cb = cursor.get("next_cb").and_then(Value::as_str).unwrap_or("");
+        let Some(guest) = state.guest.as_ref().cloned() else {
+            return Ok(vec![source_error(
+                request_id,
+                "皮皮搞笑会话尚未建立，无法读取播单内容",
+                SourceErrorKind::Network,
+                None,
+            )]);
+        };
+        let timestamp = match feed::timestamp_ms(host) {
+            Ok(value) => value,
+            Err(error) => {
+                return Ok(vec![source_error(
+                    request_id,
+                    format!("读取播单内容请求时间失败：{error:?}"),
+                    SourceErrorKind::Network,
+                    None,
+                )]);
+            }
+        };
+        let body = feed::activity_request_body(
+            &guest,
+            timestamp,
+            feed::playlist_folder_request_fields(mid, fid, next_cb),
+        );
+        Self::begin_encrypted_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/misc/playlist_folder_landing_page", feed::API_BASE),
+            body,
+            PendingKind::PlaylistFolder {
+                folder_id: folder_id.to_owned(),
+                title: title.to_owned(),
+                page_index,
             },
             guest.mid,
         )
@@ -2395,6 +2566,8 @@ impl Plugin {
             &pending.kind,
             PendingKind::GuestRegister { .. }
                 | PendingKind::RecommendFeed { .. }
+                | PendingKind::PlaylistCatalog { .. }
+                | PendingKind::PlaylistFolder { .. }
                 | PendingKind::PasswordLogin { .. }
                 | PendingKind::PersonalList { .. }
                 | PendingKind::Comments { .. }
@@ -2603,6 +2776,101 @@ impl Plugin {
                         break;
                     };
                     state.feed_media.remove(&oldest);
+                }
+                Self::start_comment_preview_batch(
+                    host,
+                    state,
+                    pending.request_id,
+                    page,
+                    preview_posts,
+                )
+            }
+            PendingKind::PlaylistCatalog { offset } => {
+                let parsed = match parser::parse_playlist_catalog_response(&value) {
+                    Ok(parsed) => parsed,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            is_password_login,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
+                let page = feed::build_playlist_catalog_page(
+                    parsed.folders,
+                    parsed.next_offset,
+                    parsed.has_more,
+                    state.account_logged_in,
+                );
+                state.feed_cursor = page.next_page.clone();
+                let mut snapshot = state
+                    .recommendation_page
+                    .take()
+                    .filter(|cached| cached.folder_id.is_none() && cached.title == page.title)
+                    .unwrap_or_else(|| page.clone());
+                if offset > 0 {
+                    let mut seen: BTreeSet<String> = snapshot
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id.clone())
+                        .collect();
+                    for entry in &page.entries {
+                        if seen.insert(entry.id.clone()) {
+                            snapshot.entries.push(entry.clone());
+                        }
+                    }
+                } else {
+                    snapshot = page.clone();
+                }
+                snapshot.next_page = page.next_page.clone();
+                snapshot.filters = page.filters.clone();
+                snapshot.title = page.title.clone();
+                state.recommendation_page = Some(snapshot);
+                Ok(vec![HostCommand::ProvideSourcePage {
+                    request_id: pending.request_id,
+                    page: Box::new(page),
+                }])
+            }
+            PendingKind::PlaylistFolder {
+                folder_id,
+                title,
+                page_index,
+            } => {
+                let parsed = match parser::parse_playlist_folder_response(&value) {
+                    Ok(parsed) => parsed,
+                    Err(message) => {
+                        return Ok(vec![pending_error(
+                            pending.request_id,
+                            is_password_login,
+                            message,
+                            SourceErrorKind::NotFound,
+                        )]);
+                    }
+                };
+                let preview_posts = parsed
+                    .posts
+                    .iter()
+                    .filter(|post| {
+                        post.media
+                            .iter()
+                            .any(|media| media.kind == parser::MediaKind::Video)
+                    })
+                    .map(|post| post.id.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let (page, cached) = feed::build_playlist_folder_page(
+                    parsed.posts,
+                    folder_id,
+                    &title,
+                    page_index,
+                    parsed.next_cursor,
+                    parsed.has_more,
+                    state.account_logged_in,
+                );
+                for (entry_id, media) in cached {
+                    state.feed_media.insert(entry_id, media);
                 }
                 Self::start_comment_preview_batch(
                     host,
