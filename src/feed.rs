@@ -1495,7 +1495,7 @@ mod tests {
         assert_eq!(super::parse_waterfall_tags(&alternate).len(), 1);
         let wrapped = json!({
             "ret": 1,
-            "hot_config": "{\\"config\\":{\\"homeTab\\":{\\"items\\":[{\\"ename\\":\\"creator_channel\\",\\"tab_id\\":991,\\"name\\":\\"皮友拍\\",\\"type\\":\\"waterfall\\"}]}}}"
+            "hot_config": r#"{"config":{"homeTab":{"items":[{"ename":"creator_channel","tab_id":991,"name":"皮友拍","type":"waterfall"}]}}}"#
         });
         assert_eq!(super::parse_waterfall_tags(&wrapped).len(), 1);
         assert!(super::parse_waterfall_tags(&json!({"data":{}})).is_empty());
