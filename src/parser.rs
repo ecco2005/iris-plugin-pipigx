@@ -575,10 +575,24 @@ pub fn parse_playlist_catalog_response(raw: &Value) -> Result<ParsedPlaylistCata
             .and_then(Value::as_str)
             .map(|value| sanitize_source_text(value, 900, false))
             .unwrap_or_default();
+        // FolderBean serializes its cover as "img_url" (ServerImageBean),
+        // and the optional preview gallery as "imgs".
         let cover = folder
             .get("cover")
-            .and_then(Value::as_str)
-            .and_then(|url| normalize_feed_media_url(url).ok())
+            .or_else(|| folder.get("img_url"))
+            .and_then(|cover| {
+                if let Some(url) = cover.as_str() {
+                    normalize_feed_media_url(url).ok()
+                } else {
+                    let image_id = cover
+                        .get("id")
+                        .map(value_as_id)
+                        .filter(|id| !id.is_empty())
+                        .unwrap_or_else(|| id.clone());
+                    image_url(cover, &image_id)
+                        .and_then(|url| normalize_feed_media_url(&url).ok())
+                }
+            })
             .or_else(|| {
                 folder
                     .get("imgs")
