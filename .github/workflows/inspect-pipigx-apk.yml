@@ -479,3 +479,19 @@ jobs:
           grep -RInE 'FragmentFeaturedFeed|FragmentHomeFeatured|FragmentPlayList|mBaseLiveSource|newHomeEnabled|live_card_data|loadLive|LiveService|@o\("/live|room.*list|part_id|tab_playlist_v2|playlistFolderLandingPage|FolderItem' \
             "$SRC/ui" "$SRC/api" "$SRC/data" "$SRC/json" --include='*.java' \
             | grep -v '@Metadata' | sed -n '1,1500p' || true
+
+      - name: Dump exact native favorite add and remove request bodies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          for file in "$SRC/z7/e.java" "$SRC/z7/d.java" "$SRC/z7/c.java"; do
+            if [ -f "$file" ]; then
+              echo "=== FULL REQUEST BUILDER: $file ==="
+              nl -ba "$file" | sed -n '1,390p'
+            fi
+          done
+          echo '=== FAVORITE WRITES WITH CALLER CONTEXT ==='
+          grep -RIn -C 22 -E 'collectPost|cancelCollectPost' "$SRC" --include='*.java'             | grep -v '@Metadata' | sed -n '1,520p' || true
+          echo '=== LIVE SOURCE CLASS IMPLEMENTATIONS ==='
+          grep -RInE 'mBaseLiveSource[[:space:]]*=|sourceLive[[:space:]]*=|class .*Live.*Source|implements Source|new .*Live.*Source|loadLive|LiveService|@o\("/live'             "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,600p' || true
