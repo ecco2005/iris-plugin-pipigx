@@ -1542,19 +1542,12 @@ impl Plugin {
         host: &mut H,
         state: &mut WindowState,
         batch_id: Id,
-        post_id: String,
-        preview: Option<String>,
+        _post_id: String,
+        _preview: Option<String>,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        // A first-comment preview must never replace the stable "_O" action label.
         if let Some(batch) = state.comment_preview_batches.get_mut(&batch_id) {
             batch.in_flight = batch.in_flight.saturating_sub(1);
-            if let Some(preview) = preview.as_deref() {
-                update_comment_preview_label(&mut batch.page, &post_id, preview);
-            }
-        }
-        if let (Some(preview), Some(page)) =
-            (preview.as_deref(), state.recommendation_page.as_mut())
-        {
-            update_comment_preview_label(page, &post_id, preview);
         }
         Self::launch_comment_previews(host, state)
     }
@@ -3655,27 +3648,6 @@ fn recommendation_page_request(
     feed::recommend_page_request(cursor)
 }
 
-fn update_comment_preview_label(page: &mut SourcePage, post_id: &str, preview: &str) {
-    let entry_prefix = format!("feed:{post_id}:");
-    let excerpt = parser::sanitize_source_text(preview, 108, true);
-    if excerpt.is_empty() {
-        return;
-    }
-    let label = format!("评论：{excerpt}");
-    for entry in &mut page.entries {
-        if !entry.id.starts_with(&entry_prefix) {
-            continue;
-        }
-        if let Some(action) = entry
-            .actions
-            .iter_mut()
-            .find(|action| action.id == feed::COMMENTS_ACTION_ID)
-        {
-            action.label.clone_from(&label);
-        }
-    }
-}
-
 fn first_comment_preview(raw: &Value) -> Option<String> {
     let page = parser::parse_review_response(raw).ok()?;
     let comment = page.comments.into_iter().next()?;
@@ -3827,8 +3799,8 @@ fn build_share_page(
                 },
                 EntryActionSpec {
                     id: feed::COMMENTS_ACTION_ID.to_owned(),
-                    label: "评论".to_owned(),
-                    icon: Some("message-circle".to_owned()),
+                    label: "_O".to_owned(),
+                    icon: None,
                 },
             ],
             parser::MediaKind::Image => vec![
@@ -3844,8 +3816,8 @@ fn build_share_page(
                 },
                 EntryActionSpec {
                     id: feed::COMMENTS_ACTION_ID.to_owned(),
-                    label: "评论".to_owned(),
-                    icon: Some("message-circle".to_owned()),
+                    label: "_O".to_owned(),
+                    icon: None,
                 },
             ],
         };
@@ -4345,8 +4317,8 @@ mod tests {
                     && page.entries[0].kind == SourceEntryKind::Video
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::COMMENTS_ACTION_ID
-                            && action.label == "评论：这条评论值得一看"
-                            && action.icon.as_deref() == Some("message-circle"))
+                            && action.label == "_O"
+                            && action.icon.is_none())
                     && page.entries[1].kind == SourceEntryKind::Photo
                     && page.entries[1].actions.iter().any(|action|
                         action.id == feed::COPY_IMAGE_ACTION_ID && action.label == "复制图片")
@@ -4372,7 +4344,7 @@ mod tests {
                 if page.entries.len() == 2
                     && page.entries[0].actions.iter().any(|action|
                         action.id == feed::COMMENTS_ACTION_ID
-                            && action.label == "评论：这条评论值得一看")
+                            && action.label == "_O" && action.icon.is_none())
                     && page.entries[1].kind == SourceEntryKind::Photo
                     && page.entries[1].actions.iter().any(|action| action.id == feed::COPY_IMAGE_ACTION_ID)
                     && page.entries[1].actions.iter().any(|action| action.id == feed::SHARE_POST_ACTION_ID)
