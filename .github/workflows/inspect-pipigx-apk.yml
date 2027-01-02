@@ -321,7 +321,6 @@ jobs:
           echo '=== RESPONSE MODELS WITH COLLECTION FIELDS ==='
           grep -RInE '@SerializedName\("(list|data|videoList|postList|next_cb|nextCB|more|collect|collection|favorites)"\)|class .*Collection|class .*Collect' \
             "$SRC/json" "$SRC/data" --include='*.java' | sed -n '1,360p' || true
-
       - name: Trace native favorite write request payloads and live module services
         shell: bash
         run: |
@@ -335,24 +334,18 @@ jobs:
             fi
           done
           echo '=== FAVORITE SERVICE CALL SITES ==='
-          grep -RInE 'collectPost\(|cancelCollectPost\(|/favorites/post/(add|remove)' /tmp/pipigx-src/sources \
-            --include='*.java' | grep -v '@Metadata' | sed -n '1,420p' || true
+          grep -RInE 'collectPost\(|cancelCollectPost\(|/favorites/post/(add|remove)' /tmp/pipigx-src/sources --include='*.java' | grep -v '@Metadata' | sed -n '1,420p' || true
           echo '=== FAVORITE CALLER SOURCE CONTEXT ==='
-          grep -RIlE 'collectPost\(|cancelCollectPost\(' /tmp/pipigx-src/sources \
-            --include='*.java' | while IFS= read -r file; do
-              echo "--- $file ---"
-              nl -ba "$file" | grep -E -B 24 -A 32 'collectPost\(|cancelCollectPost\(' | sed -n '1,500p' || true
-            done
+          grep -RIlE 'collectPost\(|cancelCollectPost\(' /tmp/pipigx-src/sources --include='*.java' | while IFS= read -r file; do
+            echo "--- $file ---"
+            nl -ba "$file" | grep -E -B 24 -A 32 'collectPost\(|cancelCollectPost\(' | sed -n '1,500p' || true
+          done
           echo '=== LIVE MODULE SOURCE FILES ==='
-          find /tmp/pipigx-src/sources/cn/xiaochuankeji/live -type f -name '*.java' 2>/dev/null \
-            | grep -Ei 'LiveSquare|BaseLiveSource|Source|Service|Api|Repository|ViewModel' | sort | sed -n '1,320p' || true
+          find /tmp/pipigx-src/sources/cn/xiaochuankeji/live -type f -name '*.java' 2>/dev/null | grep -Ei 'LiveSquare|BaseLiveSource|Source|Service|Api|Repository|ViewModel' | sort | sed -n '1,320p' || true
           echo '=== LIVE MODULE REQUEST ANNOTATIONS ==='
-          grep -RInE '@(o|GET|POST|PUT)|/[^"]*(live|square|room|anchor)[^"]*' \
-            /tmp/pipigx-src/sources/cn/xiaochuankeji/live --include='*.java' 2>/dev/null \
-            | grep -v '@Metadata' | sed -n '1,900p' || true
+          grep -RInE '@(o|GET|POST|PUT)|/[^"]*(live|square|room|anchor)[^"]*' /tmp/pipigx-src/sources/cn/xiaochuankeji/live --include='*.java' 2>/dev/null | grep -v '@Metadata' | sed -n '1,900p' || true
           echo '=== LIVE SQUARE VIEWMODEL ==='
-          find /tmp/pipigx-src/sources/cn/xiaochuankeji/live -type f -name '*LiveSquareViewModel*.java' \
-            -print -exec sh -c 'nl -ba "$1" | sed -n "1,520p"' _ {} \; 2>/dev/null || true
+          find /tmp/pipigx-src/sources/cn/xiaochuankeji/live -type f -name '*LiveSquareViewModel*.java' -print -exec sh -c 'nl -ba "$1" | sed -n "1,520p"' _ {} \; 2>/dev/null || true
           echo '=== LIVE ENDPOINT ROUTE STRINGS ==='
           unzip -Z1 /tmp/pipigx.apk | grep -E '^classes[0-9]*[.]dex
         run: echo "Focused APK collection inspection completed"
@@ -485,9 +478,7 @@ jobs:
           grep -RInE 'FragmentFeaturedFeed|FragmentHomeFeatured|FragmentPlayList|mBaseLiveSource|newHomeEnabled|live_card_data|loadLive|LiveService|@o\("/live|room.*list|part_id|tab_playlist_v2|playlistFolderLandingPage|FolderItem' \
             "$SRC/ui" "$SRC/api" "$SRC/data" "$SRC/json" --include='*.java' \
             | grep -v '@Metadata' | sed -n '1,1500p' || true
- | while IFS= read -r dex; do
-            unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 \
-              | grep -Ei '^/[^ ]*(live|square|room|anchor)[^ ]*
+ | while IFS= read -r dex; do unzip -p /tmp/pipigx.apk "$dex" | strings -n 5 | grep -Ei '^/[^ ]*(live|square|room|anchor)[^ ]*
         run: echo "Focused APK collection inspection completed"
 
       - name: Inspect native feed channel routing and dynamic nav tags
@@ -618,8 +609,7 @@ jobs:
           grep -RInE 'FragmentFeaturedFeed|FragmentHomeFeatured|FragmentPlayList|mBaseLiveSource|newHomeEnabled|live_card_data|loadLive|LiveService|@o\("/live|room.*list|part_id|tab_playlist_v2|playlistFolderLandingPage|FolderItem' \
             "$SRC/ui" "$SRC/api" "$SRC/data" "$SRC/json" --include='*.java' \
             | grep -v '@Metadata' | sed -n '1,1500p' || true
- | sort -u || true
-          done | sort -u | sed -n '1,500p'
+ || true; done | sort -u | sed -n '1,500p'
 
       - name: Complete focused source inspection
         run: echo "Focused APK collection inspection completed"
