@@ -3832,10 +3832,26 @@ mod tests {
             &mut host,
             scoped(window, generation, copy_image),
         );
+        assert!(copy_image_commands.is_empty());
+        let (copy_image_op, copy_image_task) = host.pop();
         assert!(matches!(
-            copy_image_commands.first(),
-            Some(HostCommand::CopyToClipboard { text })
-                if text == "https://file.ippzone.com/img/view/id/9002.jpg"
+            copy_image_task,
+            Task::HttpStart { method, url, .. }
+                if method == "GET" && url == "https://file.ippzone.com/img/view/id/9002.jpg"
+        ));
+        let image_commands = complete_response(
+            &mut plugin,
+            &mut host,
+            window,
+            generation,
+            copy_image_op,
+            Id(710),
+            Id(711),
+            b"\\x89PNG\\r\\n\\x1a\\n",
+        );
+        assert!(matches!(
+            image_commands.as_slice(),
+            [HostCommand::CopyImageToClipboard { image }] if image.0 > 0
         ));
 
         let open_image_comments = HostEvent::SourceEntryAction {
