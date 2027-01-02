@@ -131,6 +131,15 @@ pub fn following_request_fields(offset: &str) -> Value {
     })
 }
 
+/// Android PlayListModel passes the selected part ID and numeric offset to
+/// PlaylistService.loadFeedPlaylistInfo (/misc/tab_playlist_v2).
+pub fn playlist_request_fields(part_id: u64, offset: u64) -> Value {
+    json!({
+        "part_id": part_id,
+        "offset": offset
+    })
+}
+
 /// Convert recent Iris playback records to a secret-store-friendly JSON array.
 pub fn history_to_value(items: &[FeedMedia]) -> Value {
     Value::Array(
@@ -942,6 +951,14 @@ mod tests {
         assert_eq!(fields["c_types"], json!([1, 2, 111, 101, 103, 104, 107, 108]));
         assert_eq!(fields["scenes_type"], 4);
         assert_eq!(fields.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn playlist_request_fields_match_android_playlist_model() {
+        let fields = super::playlist_request_fields(0, 0);
+        assert_eq!(fields["part_id"], 0);
+        assert_eq!(fields["offset"], 0);
+        assert_eq!(fields.as_object().unwrap().len(), 2);
     }
 
     #[test]
