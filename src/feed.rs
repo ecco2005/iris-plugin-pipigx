@@ -49,6 +49,7 @@ pub const COMMENTS_FOLDER_PREFIX: &str = "comments:";
 pub const PLAYLIST_FOLDER_PREFIX: &str = "__pipigx_playlist__:";
 pub const MARK_EYE_FOLDER_ID: &str = "__pipigx_mark_eye__";
 pub const API_BASE: &str = "https://api.ippzone.com";
+pub const LIVE_API_BASE: &str = "https://liveapi.ippzone.com";
 pub const USER_AGENT: &str = "okhttp/3.12.2 Zuiyou_lite/2.99.425 (Android/35)";
 pub const H_UA: &str =
     "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 Chrome/132.0.0.0 Mobile Safari/537.36";
@@ -157,6 +158,16 @@ pub fn playlist_request_fields(part_id: u64, offset: u64) -> Value {
         "part_id": part_id,
         "offset": offset
     })
+}
+
+/// LiveSquare.buildRequest() on Android sends only the selected server tab type
+/// and, after the first page, its opaque next_cb cursor.
+pub fn live_square_request_fields(tab_type: u32, next_cb: Option<&str>) -> Value {
+    let mut fields = json!({ "type": tab_type });
+    if let Some(cursor) = next_cb.filter(|value| !value.is_empty()) {
+        fields["next_cb"] = Value::String(cursor.to_owned());
+    }
+    fields
 }
 
 /// The Android cloud-video wrapper sends the playlist owner's mid together
@@ -1113,6 +1124,16 @@ mod tests {
         assert_eq!(fields["part_id"], 0);
         assert_eq!(fields["offset"], 0);
         assert_eq!(fields.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn live_square_request_matches_native_tab_and_cursor_fields() {
+        assert_eq!(super::live_square_request_fields(0, None), json!({"type": 0}));
+        assert_eq!(
+            super::live_square_request_fields(7, Some("{\\"more\\":1,\\"page\\":\\"next\\"}")),
+            json!({"type": 7, "next_cb": "{\\"more\\":1,\\"page\\":\\"next\\"}"})
+        );
+        assert_eq!(super::LIVE_API_BASE, "https://liveapi.ippzone.com");
     }
 
     #[test]
