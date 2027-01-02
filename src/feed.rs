@@ -120,6 +120,17 @@ pub fn favorites_request_body(mid: u64, next_cb: &str) -> String {
     .to_string()
 }
 
+/// The Android FollowPostModel delegates to z7.d.i(offset), which sends these
+/// three endpoint-specific fields to /attention/follow_list. Account/device
+/// fields are added by activity_request_body separately.
+pub fn following_request_fields(offset: &str) -> Value {
+    json!({
+        "offset": offset,
+        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
+        "scenes_type": 4
+    })
+}
+
 /// Convert recent Iris playback records to a secret-store-friendly JSON array.
 pub fn history_to_value(items: &[FeedMedia]) -> Value {
     Value::Array(
@@ -922,6 +933,15 @@ mod tests {
         assert_eq!(body["c_types"], json!([1, 2]));
         assert_eq!(body["scenes_type"], 4);
         assert_eq!(body.as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn following_request_fields_match_android_follow_post_model() {
+        let fields = super::following_request_fields("");
+        assert_eq!(fields["offset"], "");
+        assert_eq!(fields["c_types"], json!([1, 2, 111, 101, 103, 104, 107, 108]));
+        assert_eq!(fields["scenes_type"], 4);
+        assert_eq!(fields.as_object().unwrap().len(), 3);
     }
 
     #[test]
