@@ -12,6 +12,7 @@ const blobs = new Map();
 const streams = new Map();
 const pending = [];
 const httpSummary = [];
+let waterfallSelection = null;
 
 function viewBytes(ptr, len) {
   return Buffer.from(new Uint8Array(memory.buffer, ptr, len));
@@ -133,6 +134,11 @@ function showCommands(commands, phase) {
       httpSummary.push({ phase, sourceError: command.message });
     } else if (command.command === 'provide_source_page') {
       const entries = command.page.entries || [];
+      const category = (command.page.filters || []).find(filter => filter.id === 'pipi_tab');
+      const waterfall = category && (category.options || []).find(option =>
+        option.label === '皮友拍' && String(option.value).startsWith('navtag:')
+      );
+      if (waterfall) waterfallSelection = waterfall.value;
       const videos = entries.filter(entry => entry.kind === 'video').length;
       const photos = entries.filter(entry => entry.kind === 'photo').length;
       console.log('PLUGIN_SOURCE_PAGE phase=' + phase + ' entries=' + entries.length + ' videos=' + videos + ' photos=' + photos);
@@ -142,12 +148,29 @@ function showCommands(commands, phase) {
 }
 async function processTask(row) {
   const task = row.task;
+  if (task.operation === 'secret_read') {
+    console.log('LIVE_SECRET_READ ' + JSON.stringify({ key: task.key, result: 'empty-vault' }));
+    callEvent(windowEvent({
+      event: 'completed', operation_id: row.id, generation,
+      result: { ok: { store_value: null, revision: null } },
+    }), 'SecretReadCompleted');
+    return;
+  }
+  if (task.operation === 'secret_write') {
+    console.log('LIVE_SECRET_WRITE ' + JSON.stringify({ key: task.key, result: 'accepted-in-probe' }));
+    callEvent(windowEvent({
+      event: 'completed', operation_id: row.id, generation,
+      result: { ok: { stored: true, revision: null } },
+    }), 'SecretWriteCompleted');
+    return;
+  }
   if (task.operation === 'http_start') {
     const path = new URL(task.url).pathname;
     const response = await requestHttps(task, row.requestBody);
     const contentType = header(response.headers, 'content-type');
     const protocol = header(response.headers, 'x-xc-proto-res');
     const summary = {
+      method: task.method || 'GET',
       path,
       status: response.status,
       contentType,
@@ -197,6 +220,16 @@ async function processTask(row) {
   throw new Error('unsupported host task operation: ' + task.operation);
 }
 
+async function drainPending(label) {
+  let count = 0;
+  while (pending.length && count < 30) {
+    await processTask(pending.shift());
+    count++;
+  }
+  if (pending.length) throw new Error(label + ': task limit exceeded; remaining=' + pending.length);
+  return count;
+}
+
 async function main() {
   ({ instance } = await WebAssembly.instantiate(wasmBytes, imports));
   memory = instance.exports.memory;
@@ -210,13 +243,19 @@ async function main() {
     folder_id: null, page: null, query: null, filters: {},
   }), 'SourceBrowse'), 'SourceBrowse');
 
-  let count = 0;
-  while (pending.length && count < 20) {
-    await processTask(pending.shift());
-    count++;
+  let count = await drainPending('initial recommendation');
+  if (waterfallSelection) {
+    console.log('LIVE_WATERFALL_SELECTION ' + waterfallSelection);
+    showCommands(callEvent(windowEvent({
+      event: 'source_browse', request_id: '101', source_id: 'recommend',
+      folder_id: null, page: null, query: null,
+      filters: { pipi_tab: waterfallSelection },
+    }), 'WaterfallSourceBrowse'), 'WaterfallSourceBrowse');
+    count += await drainPending('waterfall recommendation');
+  } else {
+    console.log('LIVE_WATERFALL_SELECTION missing; hot config did not expose a 皮友拍 waterfall tag');
   }
-  if (pending.length) throw new Error('live probe task limit exceeded; remaining=' + pending.length);
-  console.log('LIVE_WASM_PROBE_SUMMARY ' + JSON.stringify({ tasks: count, http: httpSummary }));
+  console.log('LIVE_WASM_PROBE_SUMMARY ' + JSON.stringify({ tasks: count, waterfallSelectionFound: Boolean(waterfallSelection), http: httpSummary }));
   if (httpSummary.some(item => item.sourceError && String(item.sourceError).includes('AuthFailed'))) {
     process.exitCode = 2;
   }
