@@ -240,7 +240,7 @@ async function processTask(row) {
 
 async function drainPending(label) {
   let count = 0;
-  while (pending.length && count < 30) {
+  while (pending.length && count < 120) {
     await processTask(pending.shift());
     count++;
   }
