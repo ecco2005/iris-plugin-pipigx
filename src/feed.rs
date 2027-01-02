@@ -819,8 +819,6 @@ pub fn build_feed_page(
     (page, cached)
 }
 
-/// Build the native playlist catalogue as browsable folder rows. The root
-/// category and personal filters are reused from the normal feed page.
 /// Build a playlist folder's media page while retaining the native next_cb cursor.
 pub fn build_playlist_folder_page(
     posts: Vec<ParsedPost>,
@@ -990,8 +988,10 @@ pub fn build_personal_page(
 mod tests {
     use super::{
         ACCOUNT_ACTION_ID, FAVORITES_FOLDER_ID, GuestIdentity, HISTORY_FOLDER_ID, LIKED_FOLDER_ID,
-        MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID, build_feed_page,
+        MARK_EYE_FOLDER_ID, PendingIdentity, REFRESH_ACTION_ID, REFRESH_FOLDER_ID,
+        build_feed_page, build_playlist_catalog_page, build_playlist_folder_page,
         guest_request_body, parse_guest_response, recommend_page_request, recommend_request_body,
+        playlist_folder_id, playlist_folder_request_fields, parse_playlist_folder_id,
     };
     use crate::parser::{MediaItem, MediaKind, ParsedPost};
     use base64::Engine as _;
@@ -1112,6 +1112,93 @@ mod tests {
         assert_eq!(fields["part_id"], 0);
         assert_eq!(fields["offset"], 0);
         assert_eq!(fields.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn playlist_folder_request_and_ids_match_native_folder_model() {
+        let fields = playlist_folder_request_fields(456, 123, "next-page");
+        assert_eq!(fields["mid"], 456);
+        assert_eq!(fields["fid"], 123);
+        assert_eq!(fields["next_cb"], "next-page");
+        assert_eq!(fields.as_object().unwrap().len(), 3);
+
+        let folder = crate::parser::ParsedPlaylistFolder {
+            id: "123".into(),
+            mid: "456".into(),
+            name: "精选:周末".into(),
+            item_count: 18,
+            description: "描述".into(),
+            cover: None,
+        };
+        let id = playlist_folder_id(&folder);
+        assert_eq!(
+            parse_playlist_folder_id(&id),
+            Some((123, 456, "精选:周末".to_owned()))
+        );
+        assert!(parse_playlist_folder_id("not-a-playlist-folder").is_none());
+    }
+
+    #[test]
+    fn playlist_catalog_builder_creates_native_folder_rows_and_offset_cursor() {
+        let page = build_playlist_catalog_page(
+            vec![crate::parser::ParsedPlaylistFolder {
+                id: "123".into(),
+                mid: "456".into(),
+                name: "周末精选".into(),
+                item_count: 18,
+                description: "好看的视频".into(),
+                cover: Some("https://file.ippzone.com/cover.jpg".into()),
+            }],
+            20,
+            true,
+            false,
+        );
+        assert_eq!(page.title, "皮皮搞笑 · 播单");
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].kind, SourceEntryKind::Folder);
+        assert_eq!(page.entries[0].name, "周末精选");
+        assert_eq!(page.entries[0].subtitle.as_deref(), Some("18 个内容"));
+        assert_eq!(page.entries[0].badge.as_deref(), Some("播单"));
+        assert_eq!(page.entries[0].thumbnail.as_ref().unwrap().url, "https://file.ippzone.com/cover.jpg");
+        assert_eq!(page.next_page.as_deref(), Some("20"));
+        assert_eq!(page.filters[0].selected.as_deref(), Some("播单"));
+        assert_eq!(page.filters[0].label, "分类");
+        assert_eq!(page.filters[1].label, "我的");
+    }
+
+    #[test]
+    fn playlist_folder_builder_preserves_original_post_actions_and_next_cursor() {
+        let post = ParsedPost {
+            id: "905987639842".into(),
+            title: "原帖".into(),
+            author: Some("播主".into()),
+            text: "播单中的视频".into(),
+            media: vec![MediaItem {
+                kind: MediaKind::Video,
+                id: "2540185755".into(),
+                url: "https://video03.szsttkj.com/playlist/native.mp4".into(),
+                cover: None,
+            }],
+        };
+        let (page, cached) = build_playlist_folder_page(
+            vec![post],
+            "playlist-folder".into(),
+            "周末精选",
+            2,
+            Some("cb-next".into()),
+            true,
+            true,
+        );
+        assert_eq!(page.title, "播单 · 周末精选");
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].actions[1].id, SHARE_POST_ACTION_ID);
+        assert_eq!(page.entries[0].actions[2].id, COMMENTS_ACTION_ID);
+        assert_eq!(page.entries[0].actions[3].id, FAVORITE_ACTION_ID);
+        assert_eq!(page.breadcrumbs[0].label, "皮皮搞笑 · 播单");
+        let cursor: Value = iris_plugin_sdk::serde_json::from_str(page.next_page.as_deref().unwrap()).unwrap();
+        assert_eq!(cursor["page"], 3);
+        assert_eq!(cursor["next_cb"], "cb-next");
+        assert_eq!(cached[0].1.post_id, "905987639842");
     }
 
     #[test]
