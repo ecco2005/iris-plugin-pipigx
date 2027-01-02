@@ -693,17 +693,15 @@ pub fn parse_waterfall_tags(raw: &Value) -> Vec<NavigatorTag> {
 /// the dynamic NavigatorTag filter/title, scenes_type=10 and this c_types set.
 /// The returned DTO is RecommendPostListJson (list + next_cb + topic metadata).
 pub fn waterfall_request_body(
-    guest: &GuestIdentity,
     tag: &NavigatorTag,
     direction: &str,
     auto: u8,
-    timestamp: u64,
 ) -> Result<String, &'static str> {
     if !tag.is_waterfall() {
         return Err("NavigatorTag 类型不是 waterfall");
     }
     if tag.ename.trim().is_empty() || tag.title.trim().is_empty() {
-        return Err("waterfall NavigatorTag 缺少 filter/title");
+        return Err("waterfall NavigatorTag 缺少 ename/name");
     }
     if !matches!(direction, "up" | "down") {
         return Err("waterfall direction 只允许 up/down");
@@ -712,36 +710,20 @@ pub fn waterfall_request_body(
         return Err("waterfall auto 参数无效");
     }
 
-    // Keep the same guest/device identity envelope used by the other feed
-    // requests, while matching the native FragmentRecommendFlow body fields.
+    // Exact z7.d.s() body: the fragment supplies c_types/scenes_type in its
+    // HashMap; the model adds audio, optional youth mode, optional buss_name,
+    // h_ua and manufacturer. Guest identity is not added by this method.
     Ok(json!({
         "filter": tag.ename,
         "auto": auto,
         "tab": tag.title,
         "direction": direction,
         "c_types": [1, 101, 103, 104, 211, 213, 111],
-        "audio": 1,
         "scenes_type": 10,
+        "audio": 1,
         "buss_name": "global_rec",
         "h_ua": H_UA,
-        "manufacturer": "Google",
-        "h_av": "5.99.425",
-        "h_pipi": "2.99.425",
-        "h_dt": 0,
-        "h_os": 35,
-        "h_app": "zuiyou_lite",
-        "h_model": "Pixel 6",
-        "youth_mode": 0,
-        "h_did": guest.did,
-        "h_nt": 1,
-        "h_m": guest.mid,
-        "h_ch": "none",
-        "h_ts": timestamp,
-        "token": guest.token,
-        "h_abi": "arm64",
-        "android_id": "0123456789abcdef",
-        "from_page": "other",
-        "cur_page": "other"
+        "manufacturer": "Google"
     })
     .to_string())
 }
@@ -1584,14 +1566,7 @@ mod tests {
     }
 
     #[test]
-    fn waterfall_request_uses_dynamic_filter_and_native_scene_fields() {
-        let guest = super::GuestIdentity {
-            uuid: "u".into(),
-            did: "d".into(),
-            mid: 123,
-            token: "guest-token".into(),
-            pw: String::new(),
-        };
+    fn waterfall_request_uses_exact_fragment_request_fields() {
         let tag = super::NavigatorTag {
             tab_id: 991,
             ename: "creator_channel".into(),
@@ -1599,23 +1574,29 @@ mod tests {
             kind: "waterfall".into(),
         };
         let body: serde_json::Value = serde_json::from_str(
-            &super::waterfall_request_body(&guest, &tag, "down", 0, 1234).unwrap()
+            &super::waterfall_request_body(&tag, "down", 0).unwrap()
         ).unwrap();
         assert_eq!(body["filter"], "creator_channel");
         assert_eq!(body["tab"], "皮友拍");
         assert_eq!(body["auto"], 0);
         assert_eq!(body["direction"], "down");
         assert_eq!(body["scenes_type"], 10);
+        assert_eq!(body["audio"], 1);
+        assert_eq!(body["buss_name"], "global_rec");
         assert_eq!(body["c_types"], json!([1, 101, 103, 104, 211, 213, 111]));
-        assert_eq!(body["h_m"], 123);
-        assert_eq!(body["token"], "guest-token");
+        assert_eq!(body["manufacturer"], "Google");
         assert!(body.get("tab_id").is_none(), "Android does not put tab_id in the body");
-        assert!(super::waterfall_request_body(&guest, &tag, "sideways", 0, 1234).is_err());
+        assert!(body.get("h_m").is_none(), "z7.d.s() does not inject account identity fields");
+        assert!(body.get("token").is_none());
+        assert!(body.get("h_ts").is_none());
+        assert!(body.get("youth_mode").is_none());
+        assert_eq!(body.as_object().unwrap().len(), 10);
+        assert!(super::waterfall_request_body(&tag, "sideways", 0).is_err());
         let not_waterfall = super::NavigatorTag {
             kind: "recommend".into(),
             ..tag
         };
-        assert!(super::waterfall_request_body(&guest, &not_waterfall, "down", 0, 1234).is_err());
+        assert!(super::waterfall_request_body(&not_waterfall, "down", 0).is_err());
     }
 
     #[test]
