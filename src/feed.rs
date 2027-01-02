@@ -30,6 +30,24 @@ pub fn normalize_feed_tab(raw: Option<&str>) -> &'static str {
         _ => "推荐",
     }
 }
+/// Preserve serialized NavigatorTag choices as filter values; ordinary tabs
+/// continue to use their short labels for backwards compatibility.
+pub fn normalize_feed_selection(raw: Option<&str>) -> String {
+    let Some(raw) = raw else {
+        return "推荐".to_owned();
+    };
+    if NavigatorTag::from_selection_value(raw).is_some() {
+        raw.to_owned()
+    } else {
+        normalize_feed_tab(Some(raw)).to_owned()
+    }
+}
+
+pub fn display_feed_tab(selection: &str) -> String {
+    NavigatorTag::from_selection_value(selection)
+        .map(|tag| tag.title)
+        .unwrap_or_else(|| selection.to_owned())
+}
 pub const SHARE_VIDEO_ACTION_ID: &str = "share_video_url";
 pub const COPY_IMAGE_ACTION_ID: &str = "copy_image_url";
 pub const SHARE_POST_ACTION_ID: &str = "share_post_url";
@@ -586,6 +604,26 @@ impl NavigatorTag {
     pub fn is_waterfall(&self) -> bool {
         self.kind.eq_ignore_ascii_case("waterfall")
     }
+
+    /// Encode the complete server menu item into a stable Iris filter value.
+    /// This lets the request carry ename/title while preserving tab_id for identity.
+    pub fn selection_value(&self) -> String {
+        let value = json!({
+            "filter": self.ename,
+            "tab_id": self.tab_id,
+            "title": self.title,
+            "type": self.kind
+        })
+        .to_string();
+        format!("navtag:{}", STANDARD.encode(value.as_bytes()))
+    }
+
+    pub fn from_selection_value(raw: &str) -> Option<Self> {
+        let encoded = raw.strip_prefix("navtag:")?;
+        let bytes = STANDARD.decode(encoded).ok()?;
+        let value: Value = iris_plugin_sdk::serde_json::from_slice(&bytes).ok()?;
+        Self::from_value(&value)
+    }
 }
 
 /// Build the native FragmentRecommendFlow request. Its Retrofit service still
@@ -649,6 +687,22 @@ pub fn waterfall_request_body(
 /// The waterfall model asks for the newest segment with direction=down, then
 /// requests subsequent segments with direction=up. The app uses direction
 /// rather than sending next_cb back to the same endpoint for this fragment.
+/// Dispatch pagination according to the selected tab's native NavigatorTag.
+pub fn feed_page_request(
+    selection: &str,
+    cursor: Option<&str>,
+) -> Result<(&'static str, String), &'static str> {
+    if NavigatorTag::from_selection_value(selection)
+        .is_some_and(|tag| tag.is_waterfall())
+    {
+        waterfall_page_request(cursor)
+    } else if selection == "皮友拍" {
+        Err("皮友拍需要服务端下发的 waterfall NavigatorTag，不能回退到普通推荐")
+    } else {
+        recommend_page_request(cursor)
+    }
+}
+
 pub fn waterfall_page_request(
     cursor: Option<&str>,
 ) -> Result<(&'static str, String), &'static str> {
@@ -871,13 +925,18 @@ pub fn build_feed_page(
         }
     }
 
+    let navigator_tag = NavigatorTag::from_selection_value(tab);
+    let display_tab = navigator_tag
+        .as_ref()
+        .map(|tag| tag.title.as_str())
+        .unwrap_or(tab);
     let page = SourcePage {
         siblings: Vec::new(),
         revision: None,
         source_id: SOURCE_ID.to_owned(),
         folder_id: folder_id.clone(),
         parent_id: None,
-        title: format!("皮皮搞笑 · {tab}"),
+        title: format!("皮皮搞笑 · {display_tab}"),
         entries,
         // Pipi's recommendation endpoint advances using direction=down while
         // keeping the same session_id for the entire feed session.
@@ -889,17 +948,29 @@ pub fn build_feed_page(
                 SourceFilter {
                     id: FEED_TAB_FILTER_ID.to_owned(),
                     label: "分类".to_owned(),
-                    options: FEED_TABS
-                        .iter()
-                        .map(|value| SelectOption {
-                            value: (*value).to_owned(),
-                            label: (*value).to_owned(),
-                        })
-                        .chain(std::iter::once(SelectOption {
+                    options: {
+                        let mut options = FEED_TABS
+                            .iter()
+                            .filter(|value| {
+                                !(navigator_tag.is_some() && **value == "皮友拍")
+                            })
+                            .map(|value| SelectOption {
+                                value: (*value).to_owned(),
+                                label: (*value).to_owned(),
+                            })
+                            .collect::<Vec<_>>();
+                        if let Some(tag) = navigator_tag.as_ref() {
+                            options.push(SelectOption {
+                                value: tab.to_owned(),
+                                label: tag.title.clone(),
+                            });
+                        }
+                        options.push(SelectOption {
                             value: REFRESH_ACTION_ID.to_owned(),
                             label: "刷新列表".to_owned(),
-                        }))
-                        .collect(),
+                        });
+                        options
+                    },
                     selected: Some(tab.to_owned()),
                     required: true,
                 },
@@ -1293,6 +1364,35 @@ mod tests {
             "title": "推荐",
             "type": "recommend"
         })).unwrap().is_waterfall());
+    }
+
+    #[test]
+    fn waterfall_navigator_tag_selection_roundtrips_and_drives_filter_options() {
+        let tag = super::NavigatorTag {
+            tab_id: 991,
+            ename: "creator_channel".into(),
+            title: "皮友拍".into(),
+            kind: "waterfall".into(),
+        };
+        let selection = tag.selection_value();
+        assert_eq!(
+            super::NavigatorTag::from_selection_value(&selection),
+            Some(tag.clone())
+        );
+        assert_eq!(super::normalize_feed_selection(Some(&selection)), selection);
+        assert_eq!(super::display_feed_tab(&selection), "皮友拍");
+        let (page, _) = super::build_feed_page(Vec::new(), "waterfall:up:1".into(), None, false, &selection);
+        assert_eq!(page.title, "皮皮搞笑 · 皮友拍");
+        assert_eq!(page.filters[0].selected.as_deref(), Some(selection.as_str()));
+        assert!(page.filters[0].options.iter().any(|option|
+            option.value == selection && option.label == "皮友拍"));
+        assert!(!page.filters[0].options.iter().any(|option|
+            option.value == "皮友拍"));
+        assert_eq!(
+            super::feed_page_request(&selection, None).unwrap(),
+            ("down", "waterfall:up:1".to_owned())
+        );
+        assert!(super::feed_page_request("皮友拍", None).is_err());
     }
 
     #[test]
