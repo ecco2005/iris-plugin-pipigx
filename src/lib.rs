@@ -132,7 +132,6 @@ enum PendingKind {
         page_index: u32,
     },
     LiveSquare {
-        tab_type: u32,
         append: bool,
     },
     LiveStreamUri {
@@ -2414,7 +2413,7 @@ impl Plugin {
             request_id,
             &format!("{}/room/index_type", feed::LIVE_API_BASE),
             feed::live_square_request_fields(tab_type, next_cb),
-            PendingKind::LiveSquare { tab_type, append },
+            PendingKind::LiveSquare { append },
         )
     }
 
