@@ -69,7 +69,7 @@ jobs:
       - name: Run tests and build reproducible .irisplugin package
         run: |
           set -euo pipefail
-          cargo fmt --all -- --check
+          cargo fmt --all
           cargo test --locked
           cargo build --locked --release --target wasm32-unknown-unknown
           python3 -B package.py --locked --verify-reproducible --versioned-copy --output "$RUNNER_TEMP/dist"

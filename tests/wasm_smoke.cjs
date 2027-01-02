@@ -187,45 +187,106 @@ async function main() {
     ] },
   }));
   const blobId = addBlob(feedBody);
-  const pageCommands = callEvent(windowEvent({
+  const feedCommands = callEvent(windowEvent({
     event: 'completed', operation_id: feedRead.id, generation,
     result: { ok: { eof: true, text: false, blob: blobId } },
   }), 'FeedBodyCompleted');
+  assert.deepEqual(feedCommands, []);
 
+  // The root page waits for a bounded first-comment preview request per video post.
+  const previewStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/review/reviewsV2'),
+    'first-comment preview HttpStart',
+  );
+  const previewRead = completeHttpStart(
+    previewStart.id, previewStart.task.url, 9004, 'CommentPreviewHttpStartCompleted',
+  );
+  const pageCommands = completeRead(
+    previewRead.id, 9004,
+    Buffer.from(JSON.stringify({
+      ret: 1,
+      data: { list: [
+        { id: 555, review: '这条评论值得一看', mname: '评论皮友', subreviewcnt: 0, imgs: [] },
+      ], more: 0, next_cb: '' },
+    })),
+    'CommentPreviewBodyCompleted',
+  );
   assert.equal(pageCommands.length, 1);
   assert.equal(pageCommands[0].command, 'provide_source_page');
   const page = pageCommands[0].page;
   assert.equal(page.source_id, 'recommend');
-  assert.equal(page.entries.length, 7);
-  assert.equal(page.entries[0].kind, 'folder');
-  assert.equal(page.entries[0].id, '__refresh_recommendations__');
-  assert.match(page.entries[0].name, /刷新推荐/);
+  assert.equal(page.entries.length, 2);
+  assert.equal(page.entries[0].kind, 'video');
   assert.deepEqual(page.entries[0].actions, [
-    { id: 'refresh_recommendations', label: '刷新推荐', icon: 'refresh' },
-    { id: 'manage_pipigx_account', label: '登录 / 切换皮皮账号', icon: 'info' },
+    { id: 'share_video_url', label: '复制视频直链', icon: 'share' },
+    { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+    { id: 'open_post_comments', label: '评论：这条评论值得一看', icon: 'message-circle' },
   ]);
-  assert.match(page.entries[0].subtitle, /悬停本行可登录皮皮账号/);
-  assert.deepEqual(
-    page.entries.slice(1, 5).map(entry => entry.id),
-    [
-      '__pipigx_my_likes__',
-      '__pipigx_my_favorites__',
-      '__pipigx_play_history__',
-      '__pipigx_mark_eye__',
-    ],
-  );
-  assert.equal(page.entries[5].kind, 'video');
-  assert.equal(page.entries[6].kind, 'photo');
+  assert.equal(page.entries[1].kind, 'photo');
+  assert.deepEqual(page.entries[1].actions, [
+    { id: 'copy_image_url', label: '复制图片', icon: 'image' },
+    { id: 'share_post_url', label: '复制原帖链接', icon: 'link' },
+    { id: 'open_post_comments', label: '评论', icon: 'message-circle' },
+  ]);
+  assert.equal(page.filters.length, 2);
+  assert.equal(page.filters[0].id, 'pipi_tab');
+  assert.deepEqual(page.filters[0].options.map(option => option.label),
+    ['关注', '推荐', '图文', '视频', '直播', '皮友拍', '播单', '刷新列表']);
+  assert.equal(page.filters[0].selected, '推荐');
+  assert.equal(page.filters[1].id, 'pipi_personal');
+  assert.equal(page.filters[1].label, '我的');
+  assert.deepEqual(page.filters[1].options.map(option => option.value),
+    ['likes', 'favorites', 'history', 'mark_eye', 'manage_pipigx_account']);
+  assert.deepEqual(page.filters[1].options.map(option => option.label),
+    ['点赞', '收藏', '浏览历史', '插眼', '登录 / 切换账号']);
+  assert.equal(page.filters[1].selected, null);
+  assert.equal(page.filters[1].required, true);
+  assert.equal(page.filters[0].options.at(-1).value, 'refresh_recommendations');
+  assert.equal(page.filters[1].options.at(-1).value, 'manage_pipigx_account');
   assert.equal(page.next_page, 'down:1');
 
-  // The account action is a second button on the always-present refresh row.
-  const accountOpen = callEvent(windowEvent({
+  // Opening comments and returning to the root restores the exact feed snapshot.
+  const feedRequestCountBeforeComments = submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length;
+  const openCommentCommands = callEvent(windowEvent({
     event: 'source_entry_action', source_id: 'recommend', folder_id: null,
-    entry_id: '__refresh_recommendations__', action_id: 'manage_pipigx_account',
+    entry_id: 'feed:123:9001:0', action_id: 'open_post_comments',
+  }), 'ClickVideoCommentButton');
+  assert.equal(openCommentCommands.length, 1);
+  assert.equal(openCommentCommands[0].command, 'open_source_folder');
+  assert.equal(openCommentCommands[0].source_id, 'recommend');
+  assert.equal(openCommentCommands[0].folder_id, 'comments:123');
+
+  callEvent(windowEvent({
+    event: 'source_browse', request_id: '120', source_id: 'recommend',
+    folder_id: 'comments:123', page: null, query: null, filters: {},
+  }), 'OpenCommentsFromFeed');
+  latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/review/reviewsV2'),
+    'comment request from feed item',
+  );
+  const restoredRoot = callEvent(windowEvent({
+    event: 'source_browse', request_id: '121', source_id: 'recommend',
+    folder_id: null, page: null, query: null, filters: {},
+  }), 'RestoreFeedAfterComments');
+  assert.equal(restoredRoot.length, 1);
+  assert.equal(restoredRoot[0].command, 'provide_source_page');
+  assert.deepEqual(restoredRoot[0].page.entries.map(entry => entry.id), page.entries.map(entry => entry.id));
+  assert.equal(submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length, feedRequestCountBeforeComments, 'returning from comments must not fetch recommendations again');
+
+  // Login opens from 我的 → 登录 / 切换账号; the current page remains intact.
+  const accountOpen = callEvent(windowEvent({
+    event: 'source_browse', request_id: '122', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_personal: 'manage_pipigx_account' },
   }), 'OpenPipiAccountModal');
-  assert.equal(accountOpen.length, 1);
-  assert.equal(accountOpen[0].command, 'open_modal');
-  const accountWidgets = accountOpen[0].modal.widgets;
+  const accountModal = accountOpen.find(command => command.command === 'open_modal');
+  assert.ok(accountModal, 'account modal is opened from the top menu');
+  assert.ok(accountOpen.some(command => command.command === 'provide_source_page'));
+  const accountWidgets = accountModal.modal.widgets;
   const phoneWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'phone');
   const passwordWidget = accountWidgets.find(w => w.kind === 'input' && w.id === 'password');
   assert.ok(phoneWidget, 'phone input is present');
@@ -280,7 +341,7 @@ async function main() {
   );
   assert.ok(savedAccount, 'successful login writes account credentials to Iris vault');
   assert.deepEqual(JSON.parse(savedAccount.task.value), { mid: 987654, token: 'personal-token' });
-  assert.ok(accountOpen[0].modal.title.includes('皮皮搞笑账号'));
+  assert.ok(accountModal.modal.title.includes('皮皮搞笑账号'));
 
   // Logged-in recommendation requests use the personal mid in the host request header.
   callEvent(windowEvent({
@@ -293,43 +354,33 @@ async function main() {
   );
   assert.ok(personalFeedStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
-  // Reopening the recommendation root must automatically create another
-  // recommendation request without requiring the visible refresh action.
-  const reopenCommands = callEvent(windowEvent({
-    event: 'source_browse', request_id: '101', source_id: 'recommend',
-    folder_id: null, page: null, query: null, filters: {},
-  }), 'ReopenRecommendationBrowse');
-  assert.equal(reopenCommands.length, 0);
-  const reopenedFeedStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
-    'fresh recommendation HttpStart after reopening the root',
-  );
-  assert.notEqual(reopenedFeedStart.id, feedStart.id);
-
-  // Hiding and reopening Iris' Browse sidebar must refresh the currently active Pipi source.
+  // Reopening the Browse sidebar alone must not trigger a recommendation refresh.
   callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
     active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
     sidebar_open: false, sidebar_mode: 'browse' }, 'BrowseSidebarClosed');
   const sidebarReopen = callEvent({ event: 'workspace_changed', locale: 'zh-CN', theme_mode: 'dark',
     active_theme_id: 'graphite', fullscreen: false, always_on_top: false,
     sidebar_open: true, sidebar_mode: 'browse' }, 'BrowseSidebarReopened');
-  assert.deepEqual(sidebarReopen, [{ command: 'refresh_source', source_id: 'recommend' }]);
+  assert.deepEqual(sidebarReopen, []);
 
+  // Refresh is the final option in 分类.
+  const feedRequestsBeforeRefresh = submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length;
   const refreshCommands = callEvent(windowEvent({
-    event: 'source_entry_action', source_id: 'recommend', folder_id: null,
-    entry_id: '__refresh_recommendations__', action_id: 'refresh_recommendations',
-  }), 'RefreshButtonClick');
-  assert.deepEqual(refreshCommands, [{ command: 'refresh_source', source_id: 'recommend' }]);
-
-  const nextBrowse = callEvent(windowEvent({
-    event: 'source_browse', request_id: '102', source_id: 'recommend',
-    folder_id: null, page: null, query: null, filters: {},
-  }), 'FreshRecommendationBrowse');
-  assert.equal(nextBrowse.length, 0);
+    event: 'source_browse', request_id: '123', source_id: 'recommend',
+    folder_id: null, page: null, query: null,
+    filters: { pipi_tab: 'refresh_recommendations' },
+  }), 'RefreshFromCategoryFilter');
+  assert.equal(refreshCommands.length, 0);
   latestTask(
     task => task.operation === 'http_start' && task.url.includes('/index/recommend'),
-    'fresh recommendation session HttpStart after refresh',
+    'new recommendation request after 分类 → 刷新列表',
   );
+  assert.equal(submittedTasks.filter(x =>
+    x.task.operation === 'http_start' && x.task.url.includes('/index/recommend')
+  ).length, feedRequestsBeforeRefresh + 1);
+
 
   // Personal folders must route to the matching official Android endpoints.
   callEvent(windowEvent({
@@ -346,25 +397,15 @@ async function main() {
   callEvent(windowEvent({
     event: 'source_browse', request_id: '111', source_id: 'recommend',
     folder_id: '__pipigx_my_favorites__', page: null, query: null, filters: {},
-  }), 'BrowseFavoriteFolders');
-  const favoriteFoldersStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/favor/list'),
-    'official favorite-folder list endpoint',
+  }), 'BrowseFavorites');
+  const favoritesStart = latestTask(
+    task => task.operation === 'http_start' && task.url.includes('/favorites/post/list'),
+    'current APK favorites post-list endpoint',
   );
-  assert.equal(favoriteFoldersStart.task.method, 'POST');
-  assert.ok(favoriteFoldersStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
+  assert.equal(favoritesStart.task.method, 'POST');
+  assert.ok(favoritesStart.task.headers.some(pair => pair[0] === 'ZYP' && pair[1] === 'mid=987654'));
 
-  callEvent(windowEvent({
-    event: 'source_browse', request_id: '112', source_id: 'recommend',
-    folder_id: '__pipigx_favorite_item__:27', page: null, query: null, filters: {},
-  }), 'BrowseFavoriteFolderPosts');
-  const favoritePostsStart = latestTask(
-    task => task.operation === 'http_start' && task.url.includes('/favor/posts'),
-    'official posts-in-favorite-folder endpoint',
-  );
-  assert.equal(favoritePostsStart.task.method, 'POST');
-
-  console.log('PASS: Wasm root reopen, refresh, liked posts, and two-stage favorites use their expected endpoints');
+  console.log('PASS: Wasm root reopen, refresh, liked posts, and current APK favorites use their expected endpoints');
 }
 
 main().catch(error => {
