@@ -154,6 +154,7 @@ enum PendingKind {
         batch_id: Id,
         post_id: String,
     },
+    CopyImage,
 }
 
 impl Plugin {
@@ -255,7 +256,12 @@ impl Plugin {
                                     if media.kind == parser::MediaKind::Image
                                         && !media.url.trim().is_empty() =>
                                 {
-                                    (media.url.clone(), "已复制图片直链")
+                                    return Self::begin_copy_image(
+                                        host,
+                                        state,
+                                        media.url.clone(),
+                                        media.referer.clone(),
+                                    );
                                 }
                                 _ => {
                                     return Ok(vec![ui::toast(
@@ -1314,6 +1320,9 @@ impl Plugin {
         message: impl Into<String>,
         kind: SourceErrorKind,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if matches!(&pending.kind, PendingKind::CopyImage) {
+            return Ok(vec![ui::toast(format!("复制图片失败：{}", message.into()))]);
+        }
         if let PendingKind::CommentPreview { batch_id, post_id } = &pending.kind {
             return Self::finish_comment_preview(
                 host,
@@ -1974,6 +1983,46 @@ impl Plugin {
         Ok(Vec::new())
     }
 
+    fn begin_copy_image<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        url: String,
+        referer: String,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Ok(vec![ui::toast("图片地址无效，无法复制")]);
+        }
+        let operation_id = match host.submit(&Task::HttpStart {
+            method: "GET".into(),
+            url,
+            headers: vec![
+                ("Accept".into(), "image/png,image/jpeg,image/webp,*/*;q=0.8".into()),
+                ("Accept-Encoding".into(), "identity".into()),
+                ("Referer".into(), referer),
+                ("User-Agent".into(), feed::H_UA.into()),
+            ],
+            body_handle: None,
+            stream_body: false,
+            follow_redirects: true,
+            timeout_ms: Some(20_000),
+            origin_grant: None,
+        }) {
+            Ok(operation_id) => operation_id,
+            Err(error) => return Ok(vec![ui::toast(format!("启动图片下载失败：{error:?}"))]),
+        };
+        state.pending.insert(
+            operation_id,
+            PendingRequest {
+                request_id: Id(0),
+                kind: PendingKind::CopyImage,
+                stream: None,
+                body: Vec::new(),
+                response_headers: Vec::new(),
+            },
+        );
+        Ok(Vec::new())
+    }
+
     fn begin_http<H: Host>(
         host: &mut H,
         state: &mut WindowState,
@@ -2208,6 +2257,20 @@ impl Plugin {
         state: &mut WindowState,
         pending: PendingRequest,
     ) -> Result<Vec<HostCommand>, ErrorCode> {
+        if matches!(&pending.kind, PendingKind::CopyImage) {
+            if pending.body.is_empty() {
+                return Self::pending_failed(
+                    host, state, pending, "服务器返回了空图片", SourceErrorKind::Network,
+                );
+            }
+            let image = match host.blob(&pending.body) {
+                Ok(image) => image,
+                Err(error) => {
+                    return Ok(vec![ui::toast(format!("图片太大或无法暂存：{error:?}"))]);
+                }
+            };
+            return Ok(vec![HostCommand::CopyImageToClipboard { image }]);
+        }
         let is_password_login = matches!(&pending.kind, PendingKind::PasswordLogin { .. });
         let encrypted = matches!(
             &pending.kind,
@@ -2405,6 +2468,7 @@ impl Plugin {
                 post_id,
                 first_comment_preview(&value),
             ),
+            PendingKind::CopyImage => unreachable!("image response is handled before JSON decoding"),
             PendingKind::Comments {
                 post_id,
                 page_index,
