@@ -665,3 +665,20 @@ jobs:
               grep -nE '@SerializedName|HomeTabConfig|tab|navigator|main_tab|source|url|md5|version' "$file" | head -n 700
             fi
           done
+
+      - name: Trace hot-config invocation and navigation JSON
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC=/tmp/pipigx-src/sources
+          APP="$SRC/cn/xiaochuankeji/zuiyouLite"
+          echo '=== FULL HOT CONFIG MODEL ==='
+          nl -ba "$APP/json/config/AppConfigJsonHot.java" | sed -n '1,240p'
+          echo '=== HOT CONFIG SERVICE INVOCATIONS ==='
+          grep -RInE 'getConfigHot|getConfigCold|ConfigService\.class|ConfigService\)' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,500p' || true
+          echo '=== CONFIG SERVICE OBJECT FACTORIES ==='
+          grep -RInE 'ConfigService|/config/get_hot_config|/config/get_cold_config' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,500p' || true
+          echo '=== SOURCE SERVICE CONFIG ENTRY ==='
+          nl -ba "$APP/ui/main/dynamic/SourceService.java" | sed -n '620,680p'
+          echo '=== CONFIG JSON DECODERS AND CALLBACKS ==='
+          grep -RInE 'AppConfigJsonHot|AppConfigJsonCold|appConfigJsonHot|appConfigJsonCold|configHot|configCold' "$SRC" --include='*.java' | grep -v '@Metadata' | sed -n '1,700p' || true
