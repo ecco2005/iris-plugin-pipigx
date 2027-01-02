@@ -1658,11 +1658,7 @@ impl Plugin {
                 let offset = cursor.get("offset").and_then(Value::as_str).unwrap_or("");
                 (
                     "/attention/follow_list",
-                    json!({
-                        "offset": offset,
-                        "c_types": [1, 2, 111, 101, 103, 104, 107, 108],
-                        "scenes_type": 4
-                    }),
+                    feed::following_request_fields(offset),
                 )
             }
         };
