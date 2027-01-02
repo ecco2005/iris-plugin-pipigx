@@ -660,8 +660,15 @@ pub fn parse_playlist_folder_response(raw: &Value) -> Result<ParsedPlaylistFolde
         let Some(object) = post.as_object_mut() else {
             continue;
         };
-        if !object.contains_key("id") {
-            if let Some(id) = cloud_video.get("obj_id").or_else(|| cloud_video.get("id")) {
+        // CloudVideoBean.id identifies the item inside the folder. Its obj_id
+        // is the originating post ID used by comments, favorites and share actions.
+        if let Some(origin_id) = cloud_video
+            .get("obj_id")
+            .filter(|value| !value.is_null() && !value.as_str().is_some_and(str::is_empty))
+        {
+            object.insert("id".to_owned(), origin_id.clone());
+        } else if !object.contains_key("id") {
+            if let Some(id) = cloud_video.get("id") {
                 object.insert("id".to_owned(), id.clone());
             }
         }
