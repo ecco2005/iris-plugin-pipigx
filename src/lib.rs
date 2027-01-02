@@ -3005,7 +3005,7 @@ impl Plugin {
                     preview_posts,
                 )
             }
-            PendingKind::LiveSquare { tab_type, append } => {
+            PendingKind::LiveSquare { append } => {
                 let parsed = match parser::parse_live_square_response(&value) {
                     Ok(parsed) => parsed,
                     Err(message) => {
