@@ -4469,8 +4469,8 @@ mod tests {
             window,
             generation,
             config_op,
-            Id(502),
-            Id(602),
+            Id(504),
+            Id(604),
             &config_url,
             hot_config_json.as_bytes(),
         );
@@ -4534,6 +4534,8 @@ mod tests {
                     && page.entries[1].actions.iter().any(|action| action.id == feed::COMMENTS_ACTION_ID)
                     && page.filters.len() == 2
                     && page.filters[0].label == "分类"
+                    && page.filters[0].options.iter().any(|option|
+                        option.label == "皮友拍" && option.value.starts_with("navtag:"))
                     && page.filters[0].options.last().is_some_and(|option|
                         option.value == feed::REFRESH_ACTION_ID && option.label == "刷新列表")
                     && page.filters[1].id == feed::PERSONAL_FILTER_ID
