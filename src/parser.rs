@@ -60,6 +60,24 @@ pub struct ParsedPlaylistCatalogPage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedLiveRoom {
+    pub id: String,
+    pub mid: String,
+    pub title: String,
+    pub author: Option<String>,
+    pub cover: Option<String>,
+    pub heat: u64,
+    pub initial_stream_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedLiveSquarePage {
+    pub rooms: Vec<ParsedLiveRoom>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedPlaylistFolderPage {
     pub posts: Vec<ParsedPost>,
     pub next_cursor: Option<String>,
@@ -709,6 +727,157 @@ pub fn parse_playlist_folder_response(raw: &Value) -> Result<ParsedPlaylistFolde
         next_cursor,
         has_more,
     })
+}
+
+/// Parse the independent live API response. LiveSquareItem uses id/mid,
+/// cover_url/cover_urls, member and play_channels; next_cb is an opaque cursor.
+pub fn parse_live_square_response(raw: &Value) -> Result<ParsedLiveSquarePage, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let list = data
+        .get("list")
+        .or_else(|| data.get("rooms"))
+        .or_else(|| data.get("items"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "直播广场没有返回房间列表".to_owned()))?;
+
+    let mut rooms = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in list {
+        if !item.is_object() {
+            continue;
+        }
+        let id = item.get("id").map(value_as_id).unwrap_or_default();
+        let mid = item.get("mid").map(value_as_id).unwrap_or_default();
+        if id.is_empty()
+            || mid.is_empty()
+            || !id.bytes().all(|byte| byte.is_ascii_digit())
+            || !mid.bytes().all(|byte| byte.is_ascii_digit())
+            || mid.parse::<u64>().unwrap_or(0) == 0
+            || !seen.insert(format!("{id}:{mid}"))
+        {
+            continue;
+        }
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 512, true))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("直播间 {id}"));
+        let author = item
+            .pointer("/member/name")
+            .or_else(|| item.pointer("/member/nickname"))
+            .or_else(|| item.pointer("/member/nickName"))
+            .or_else(|| item.pointer("/member/mname"))
+            .and_then(Value::as_str)
+            .map(|value| sanitize_source_text(value, 256, true))
+            .filter(|value| !value.is_empty());
+        let cover = item
+            .get("cover_url")
+            .and_then(Value::as_str)
+            .and_then(|url| normalize_feed_media_url(url).ok())
+            .or_else(|| live_cover_from_cover_urls(item.get("cover_urls")))
+            .or_else(|| {
+                item.get("cover")
+                    .and_then(Value::as_u64)
+                    .filter(|id| *id > 0)
+                    .and_then(|id| cover_url(&id.to_string()))
+            });
+        let initial_stream_url = item
+            .get("play_channels")
+            .and_then(Value::as_array)
+            .and_then(|channels| channels.first())
+            .and_then(live_channel_url);
+        let heat = item.get("heat").and_then(Value::as_u64).unwrap_or(0);
+        rooms.push(ParsedLiveRoom {
+            id,
+            mid,
+            title,
+            author,
+            cover,
+            heat,
+            initial_stream_url,
+        });
+    }
+
+    let next_cursor = data
+        .get("next_cb")
+        .and_then(Value::as_str)
+        .filter(|cursor| !cursor.is_empty())
+        .map(str::to_owned);
+    let cursor_more = next_cursor
+        .as_deref()
+        .and_then(|cursor| iris_plugin_sdk::serde_json::from_str::<Value>(cursor).ok())
+        .and_then(|cursor| cursor.get("more").cloned())
+        .is_some_and(|value| json_truthy(&value));
+    let has_more = data
+        .get("more")
+        .map(json_truthy)
+        .unwrap_or(cursor_more && next_cursor.is_some());
+    Ok(ParsedLiveSquarePage {
+        rooms,
+        next_cursor,
+        has_more,
+    })
+}
+
+/// The native AuthPlayUriItem.refreshAuthUri() requests get_stream_urls and
+/// takes the first play_channels element using z.b(): rtmp, then flv, then hls.
+pub fn parse_live_stream_response(raw: &Value) -> Result<String, String> {
+    let data = raw
+        .get("data")
+        .filter(|value| value.is_object())
+        .unwrap_or(raw);
+    let channels = data
+        .get("play_channels")
+        .or_else(|| data.pointer("/data/play_channels"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| api_error(raw).unwrap_or_else(|| "直播授权响应缺少 play_channels".to_owned()))?;
+    let channel = channels
+        .first()
+        .ok_or_else(|| "直播授权响应没有可用播放线路".to_owned())?;
+    live_channel_url(channel).ok_or_else(|| "直播授权响应没有可用的 RTMP、FLV 或 HLS 地址".to_owned())
+}
+
+fn live_channel_url(channel: &Value) -> Option<String> {
+    for key in ["rtmp_url", "flv_url", "hls_url"] {
+        if let Some(url) = channel
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+        {
+            if let Ok(url) = normalize_feed_media_url(url) {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
+fn live_cover_from_cover_urls(value: Option<&Value>) -> Option<String> {
+    fn visit(value: &Value, depth: usize) -> Option<String> {
+        if depth > 4 {
+            return None;
+        }
+        match value {
+            Value::String(url) => normalize_feed_media_url(url).ok(),
+            Value::Array(items) => items.iter().find_map(|item| visit(item, depth + 1)),
+            Value::Object(object) => {
+                for key in ["origin", "large", "big", "540", "360", "middle", "small", "url", "urls"] {
+                    if let Some(child) = object.get(key) {
+                        if let Some(url) = visit(child, depth + 1) {
+                            return Some(url);
+                        }
+                    }
+                }
+                object.values().find_map(|child| visit(child, depth + 1))
+            }
+            _ => None,
+        }
+    }
+    value.and_then(|value| visit(value, 0))
 }
 
 fn json_truthy(value: &Value) -> bool {
@@ -1972,6 +2141,67 @@ mod tests {
         let page = super::parse_review_response(&data).unwrap();
         assert_eq!(page.comments.len(), 1);
         assert!(page.comments[0].media.is_empty());
+    }
+
+    #[test]
+    fn parses_native_live_square_cards_and_opaque_cursor() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "list": [
+                    {
+                        "id": 80001,
+                        "mid": 828172,
+                        "title": "周末闲聊",
+                        "heat": 12345,
+                        "cover_url": "https://file.ippzone.com/live/cover.jpg",
+                        "member": { "name": "主播甲" },
+                        "play_channels": [{
+                            "rtmp_url": "https://liveplay.ippzone.com/live/80001.flv",
+                            "hls_url": "https://liveplay.ippzone.com/live/80001.m3u8"
+                        }]
+                    },
+                    { "id": 80002, "mid": 0, "title": "无效房间" }
+                ],
+                "next_cb": "{\\"more\\":1,\\"cursor\\":\\"next-2\\"}"
+            }
+        });
+        let page = super::parse_live_square_response(&raw).unwrap();
+        assert_eq!(page.rooms.len(), 1);
+        assert_eq!(page.rooms[0].id, "80001");
+        assert_eq!(page.rooms[0].mid, "828172");
+        assert_eq!(page.rooms[0].author.as_deref(), Some("主播甲"));
+        assert_eq!(page.rooms[0].cover.as_deref(), Some("https://file.ippzone.com/live/cover.jpg"));
+        assert_eq!(page.rooms[0].heat, 12345);
+        assert_eq!(
+            page.rooms[0].initial_stream_url.as_deref(),
+            Some("https://liveplay.ippzone.com/live/80001.flv")
+        );
+        assert!(page.has_more);
+        assert_eq!(page.next_cursor.as_deref(), Some("{\\"more\\":1,\\"cursor\\":\\"next-2\\"}"));
+    }
+
+    #[test]
+    fn parses_live_stream_refresh_with_native_rtmp_flv_hls_precedence() {
+        let raw = json!({
+            "ret": 1,
+            "data": {
+                "rtmp_expired": 600,
+                "play_channels": [{
+                    "rtmp_url": "https://liveplay.ippzone.com/live/room",
+                    "flv_url": "https://liveplay.ippzone.com/live/room.flv",
+                    "hls_url": "https://liveplay.ippzone.com/live/room.m3u8"
+                }]
+            }
+        });
+        assert_eq!(
+            super::parse_live_stream_response(&raw).unwrap(),
+            "https://liveplay.ippzone.com/live/room"
+        );
+        let invalid = json!({
+            "data": { "play_channels": [{ "rtmp_url": "https://attacker.example/live" }] }
+        });
+        assert!(super::parse_live_stream_response(&invalid).is_err());
     }
 
     #[test]
