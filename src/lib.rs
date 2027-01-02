@@ -131,6 +131,13 @@ enum PendingKind {
         title: String,
         page_index: u32,
     },
+    LiveSquare {
+        tab_type: u32,
+        append: bool,
+    },
+    LiveStreamUri {
+        media: feed::FeedMedia,
+    },
     Resolve {
         referer: String,
         post_id: String,
@@ -482,6 +489,9 @@ impl Plugin {
                                 if category_selection == Some(feed::REFRESH_ACTION_ID) {
                                     reset_recommendation_session(state);
                                     state.feed_tab = Some(selected_tab.to_owned());
+                                    if selected_tab == "直播" {
+                                        return Self::begin_live_square(host, state, request_id, 0, None);
+                                    }
                                     if selected_tab == "播单" {
                                         return Self::begin_feed_browse(
                                             host,
@@ -611,6 +621,15 @@ impl Plugin {
                                 reset_recommendation_session(state);
                             }
                             state.feed_tab = Some(selected_tab.to_owned());
+                            if selected_tab == "直播" {
+                                return Self::begin_live_square(
+                                    host,
+                                    state,
+                                    request_id,
+                                    0,
+                                    page.as_deref().filter(|cursor| !cursor.is_empty()),
+                                );
+                            }
                             if selected_tab == "播单" {
                                 let offset = page
                                     .as_deref()
@@ -674,6 +693,19 @@ impl Plugin {
                         ..
                     } => {
                         if let Some(media) = state.feed_media.get(&entry_id).cloned() {
+                            if let Some(mid) = media
+                                .media_id
+                                .strip_prefix("live-mid:")
+                                .and_then(|value| value.parse::<u64>().ok())
+                            {
+                                return Self::begin_live_stream_resolution(
+                                    host,
+                                    state,
+                                    request_id,
+                                    media,
+                                    mid,
+                                );
+                            }
                             let history_commands =
                                 Self::record_played_media(host, state, media.clone());
                             let kind = match media.kind {
@@ -2307,6 +2339,100 @@ impl Plugin {
             },
         );
         Ok(Vec::new())
+    }
+
+    fn begin_live_json_http<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        url: &str,
+        body: Value,
+        kind: PendingKind,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let body_blob = match host.blob(body.to_string().as_bytes()) {
+            Ok(blob) => blob,
+            Err(error) => {
+                return Ok(vec![pending_error(
+                    request_id,
+                    false,
+                    format!("创建直播请求数据失败：{error:?}"),
+                    SourceErrorKind::Network,
+                )]);
+            }
+        };
+        let submit = host.submit(&Task::HttpStart {
+            method: "POST".into(),
+            url: url.to_owned(),
+            headers: vec![
+                ("Content-Type".into(), "application/json;charset=utf-8".into()),
+                ("Accept".into(), "application/json".into()),
+                ("User-Agent".into(), feed::USER_AGENT.into()),
+                ("Referer".into(), "https://h5.ippzone.com/".into()),
+            ],
+            body_handle: Some(body_blob),
+            stream_body: false,
+            follow_redirects: true,
+            timeout_ms: Some(25_000),
+            origin_grant: None,
+        });
+        host.close(body_blob);
+        let operation_id = match submit {
+            Ok(operation_id) => operation_id,
+            Err(error) => {
+                return Ok(vec![pending_error(
+                    request_id,
+                    false,
+                    format!("提交直播请求失败：{error:?}"),
+                    SourceErrorKind::Network,
+                )]);
+            }
+        };
+        state.pending.insert(
+            operation_id,
+            PendingRequest {
+                request_id,
+                kind,
+                stream: None,
+                body: Vec::new(),
+                response_headers: Vec::new(),
+            },
+        );
+        Ok(Vec::new())
+    }
+
+    fn begin_live_square<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        tab_type: u32,
+        next_cb: Option<&str>,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        let append = next_cb.is_some();
+        Self::begin_live_json_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/room/index_type", feed::LIVE_API_BASE),
+            feed::live_square_request_fields(tab_type, next_cb),
+            PendingKind::LiveSquare { tab_type, append },
+        )
+    }
+
+    fn begin_live_stream_resolution<H: Host>(
+        host: &mut H,
+        state: &mut WindowState,
+        request_id: Id,
+        media: feed::FeedMedia,
+        mid: u64,
+    ) -> Result<Vec<HostCommand>, ErrorCode> {
+        Self::begin_live_json_http(
+            host,
+            state,
+            request_id,
+            &format!("{}/room/get_stream_urls", feed::LIVE_API_BASE),
+            feed::live_stream_request_fields(mid),
+            PendingKind::LiveStreamUri { media },
+        )
     }
 
     fn begin_http<H: Host>(
