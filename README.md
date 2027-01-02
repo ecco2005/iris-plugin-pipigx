@@ -5,7 +5,7 @@
 - 首次打开推荐流时读取 `/config/get_hot_config`，解析 `AppConfigJsonHot.config.homeTab.items`（兼容 `tabbar.items`），按服务端下发的 `NavigatorTag` 动态生成瀑布流分类，不再把「皮友拍」写死为普通推荐分类。
 - 标签保留 Android 原始字段：`ename`、`name`、`tab_id`、`type`；只有 `type=waterfall` 的标签才进入瀑布流路由。
 - 瀑布流请求链为 `FragmentRecommendFlow → z7.d.s() → PostListService.loadRecommend()`，接口为 `/index/recommend`。请求主体使用 `filter=ename`、`tab=name`、`direction`、`c_types`、`scenes_type`、`audio` 等原生字段；不再附加普通推荐流的账号/时间戳字段。
-- 分页按原生流程首次 `down`、后续 `up`；响应 DTO 为 `RecommendPostListJson`，包含 `list`、`next_cb`、`topic_card`、`tips`、`topic_rec_index`、`topic_recommend` 等字段。当前插件解析帖子 `list`，分页方向沿用 Fragment 的 down/up 逻辑。
+- 分页按原生流程首次 `down`、后续 `up`；响应 DTO 为 `RecommendPostListJson`，包含 `list`、`next_cb`、`tab_topics_blocked`、`topic_card`、`tips`、`topic_rec_index`、`topic_recommend` 等字段。当前插件解析帖子 `list`；话题卡片元数据暂不单独渲染，分页方向沿用 Fragment 的 down/up 逻辑。
 - 「关注」从「分类」移入「我的」，排在「插眼」之后。
 
 
