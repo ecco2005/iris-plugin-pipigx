@@ -478,16 +478,16 @@ impl Plugin {
                                         state
                                             .feed_tab
                                             .as_deref()
-                                            .map(|tab| feed::normalize_feed_tab(Some(tab)))
-                                            .unwrap_or("推荐")
+                                            .map(|tab| feed::normalize_feed_selection(Some(tab)))
+                                            .unwrap_or_else(|| "推荐".to_owned())
                                     } else {
-                                        feed::normalize_feed_tab(
+                                        feed::normalize_feed_selection(
                                             category_selection.or(state.feed_tab.as_deref()),
                                         )
                                     };
                                 if category_selection == Some(feed::REFRESH_ACTION_ID) {
                                     reset_recommendation_session(state);
-                                    state.feed_tab = Some(selected_tab.to_owned());
+                                    state.feed_tab = Some(selected_tab.clone());
                                     if selected_tab == "直播" {
                                         return Self::begin_live_square(host, state, request_id, 0, None);
                                     }
@@ -501,7 +501,7 @@ impl Plugin {
                                             None,
                                         );
                                     }
-                                    return match feed::recommend_page_request(None) {
+                                    return match feed::feed_page_request(&selected_tab, None) {
                                         Ok((direction, next_cursor)) => Self::begin_feed_browse(
                                             host,
                                             state,
@@ -532,7 +532,7 @@ impl Plugin {
                                                         .unwrap_or_else(|| "down:1".to_owned()),
                                                     None,
                                                     state.account_logged_in,
-                                                    selected_tab,
+                                                    &selected_tab,
                                                 )
                                                 .0
                                             });
@@ -589,7 +589,7 @@ impl Plugin {
                                     _ => {}
                                 }
                             }
-                            let selected_tab = feed::normalize_feed_tab(
+                            let selected_tab = feed::normalize_feed_selection(
                                 filters
                                     .get(feed::FEED_TAB_FILTER_ID)
                                     .map(String::as_str)
@@ -601,7 +601,7 @@ impl Plugin {
                             // menu action should discard this snapshot.
                             if folder_id.is_none()
                                 && page.as_deref().is_none_or(str::is_empty)
-                                && state.feed_tab.as_deref() == Some(selected_tab)
+                                && state.feed_tab.as_deref() == Some(selected_tab.as_str())
                             {
                                 if selected_tab != "播单" {
                                     if let Some(cached_page) = state.recommendation_page.clone() {
@@ -615,11 +615,11 @@ impl Plugin {
                             if should_reset_recommendation_session(
                                 folder_id.as_deref(),
                                 page.as_deref(),
-                            ) || state.feed_tab.as_deref() != Some(selected_tab)
+                            ) || state.feed_tab.as_deref() != Some(selected_tab.as_str())
                             {
                                 reset_recommendation_session(state);
                             }
-                            state.feed_tab = Some(selected_tab.to_owned());
+                            state.feed_tab = Some(selected_tab.clone());
                             if selected_tab == "直播" {
                                 return Self::begin_live_square(
                                     host,
@@ -1256,7 +1256,30 @@ impl Plugin {
                 )]);
             }
         };
-        let body = feed::recommend_request_body(&guest, session_id, direction, tab, timestamp);
+        let waterfall_tag = feed::NavigatorTag::from_selection_value(tab);
+        if tab == "皮友拍" && waterfall_tag.is_none() {
+            return Ok(vec![source_error(
+                request_id,
+                "皮友拍是服务端动态 waterfall 分类；尚未取得该条 NavigatorTag，已阻止回退到普通推荐",
+                SourceErrorKind::Config,
+                None,
+            )]);
+        }
+        let body = if let Some(tag) = waterfall_tag.as_ref() {
+            match feed::waterfall_request_body(&guest, tag, direction, 0, timestamp) {
+                Ok(body) => body,
+                Err(message) => {
+                    return Ok(vec![source_error(
+                        request_id,
+                        message,
+                        SourceErrorKind::Config,
+                        None,
+                    )]);
+                }
+            }
+        } else {
+            feed::recommend_request_body(&guest, session_id, direction, tab, timestamp)
+        };
         Self::begin_encrypted_http(
             host,
             state,
@@ -3645,7 +3668,8 @@ fn recommendation_page_request(
     let cursor = requested_cursor
         .filter(|value| !value.is_empty())
         .or(state.feed_cursor.as_deref());
-    feed::recommend_page_request(cursor)
+    let selection = state.feed_tab.as_deref().unwrap_or("推荐");
+    feed::feed_page_request(selection, cursor)
 }
 
 fn first_comment_preview(raw: &Value) -> Option<String> {
